@@ -31,8 +31,12 @@ jobs:
           git clone --depth 1 --branch v4.0-final https://github.com/Rockbox/rockbox.git "$RUNNER_TEMP/rockbox"
           mkdir "$RUNNER_TEMP/rockbox/build-checkwps"
           cd "$RUNNER_TEMP/rockbox/build-checkwps"
-          ../tools/configure --target=erosqnative --type=c
-          make -j4 2>&1 | tail -40
+          ../tools/configure --target=erosqnative --type=c > build.log 2>&1 && make -j4 >> build.log 2>&1 || {
+            tail -40 build.log
+            # Logs need a sign-in to read; this shows on the run's summary page.
+            echo "::error title=checkwps::$({ grep -m8 -E 'error|Error|not found|No such' build.log; tail -8 build.log; } | sed 's/%/%25/g' | sed -z 's/\n/%0A/g')"
+            exit 1
+          }
           cp checkwps.erosqnative "$GITHUB_WORKSPACE/"
       - run: npm ci
       - run: npm run build

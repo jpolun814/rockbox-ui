@@ -72,7 +72,9 @@ export async function nameState(root: string, name: string): Promise<'free' | 'r
   });
   if (!files.length) return 'free';
   // Made here means every file with the name says so, and the design is there to prove it.
-  if (!(await readFile(designFile(root, name)).catch(() => null))) return 'taken';
+  // The card ignores the case of names; not every disk does, so use the folder's own spelling.
+  const own = (await list(skins(root))).find((f) => f.toLowerCase() === wanted) ?? name;
+  if (!(await readFile(designFile(root, own)).catch(() => null))) return 'taken';
   for (const path of files) {
     if (!/\.(cfg|wps|sbs|fms)$/i.test(path)) continue;
     if (!(await readFile(path, 'utf8')).startsWith(MARKER)) return 'taken';
