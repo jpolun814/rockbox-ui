@@ -20,7 +20,7 @@ jobs:
         with:
           node-version: 26
           cache: npm
-      - uses: actions/cache@v4
+      - uses: actions/cache@v5
         id: checker
         with:
           path: checkwps.erosqnative
@@ -28,6 +28,7 @@ jobs:
       - name: Build Rockbox's theme checker
         if: steps.checker.outputs.cache-hit != 'true'
         run: |
+          sudo apt-get update -qq && sudo apt-get install -y -qq libsdl2-dev > /dev/null
           git clone --depth 1 --branch v4.0-final https://github.com/Rockbox/rockbox.git "$RUNNER_TEMP/rockbox"
           mkdir "$RUNNER_TEMP/rockbox/build-checkwps"
           cd "$RUNNER_TEMP/rockbox/build-checkwps"
