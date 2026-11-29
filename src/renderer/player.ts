@@ -2,8 +2,24 @@ import type { Track } from '../shared/types.js';
 
 const byId = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
 
-export const audioUrl = (path: string) =>
-  `card://audio/${path.split('/').map(encodeURIComponent).join('/')}`;
+const cardUrl = (kind: 'audio' | 'art', path: string) =>
+  `card://${kind}/${path.split('/').map(encodeURIComponent).join('/')}`;
+export const audioUrl = (path: string) => cardUrl('audio', path);
+export const artUrl = (path: string) => cardUrl('art', path);
+
+const DEFAULT_COVER = 'default-cover.svg';
+
+/** The song's cover, or the default picture when it has none. */
+export function showArt(image: HTMLImageElement, path: string | null): void {
+  image.classList.remove('shown');
+  // "shown" marks a song's own cover, as opposed to the default one.
+  image.onload = () => image.classList.toggle('shown', image.src.startsWith('card:'));
+  image.onerror = () => {
+    image.onerror = null;
+    image.src = DEFAULT_COVER;
+  };
+  image.src = path ? artUrl(path) : DEFAULT_COVER;
+}
 
 const clock = (seconds: number) =>
   `${Math.floor(seconds / 60)}:${String(Math.floor(seconds % 60)).padStart(2, '0')}`;
@@ -49,7 +65,9 @@ export class Player {
     });
 
     document.addEventListener('keydown', (event) => {
-      if (event.code !== 'Space' || event.target instanceof HTMLInputElement) return;
+      // Space already means something on a control or in a dialog.
+      const busy = (event.target as Element).closest('input, button, select, dialog');
+      if (event.code !== 'Space' || busy) return;
       event.preventDefault();
       this.toggle();
     });
@@ -73,6 +91,7 @@ export class Player {
     this.audio.load();
     byId('now-title').textContent = 'Nothing playing';
     byId('now-artist').textContent = '';
+    showArt(byId<HTMLImageElement>('now-art'), null);
     this.showTime();
     this.onChange();
   }
@@ -92,6 +111,7 @@ export class Player {
     this.audio.play().catch(() => {});
     byId('now-title').textContent = track.title;
     byId('now-artist').textContent = track.artist;
+    showArt(byId<HTMLImageElement>('now-art'), track.path);
     this.onChange();
   }
 

@@ -4,11 +4,12 @@ import { extname, join, posix } from 'node:path';
 import { parseFile } from 'music-metadata';
 import type { Library, Playlist, Track } from '../shared/types.js';
 import { pathKey, resolveEntries } from './playlist.js';
+import { canSave } from './save.js';
 
 const AUDIO = new Set(['.flac', '.mp3']);
 const PLAYLIST = new Set(['.m3u', '.m3u8']);
 const SKIP_FOLDERS = new Set(['system volume information', '$recycle.bin']);
-const PLAYLIST_FOLDER = 'Playlists';
+export const PLAYLIST_FOLDER = 'Playlists';
 
 async function findAudio(root: string, folder = ''): Promise<string[]> {
   const found: string[] = [];
@@ -34,6 +35,7 @@ async function readTrack(root: string, path: string): Promise<Track> {
       path,
       title: common.title || fileTitle,
       artist: common.artist || common.albumArtist || '',
+      albumArtist: common.albumArtist || common.artist || '',
       album: common.album || folder,
       trackNo: common.trackNumber ?? null,
       discNo: common.discNumber ?? null,
@@ -42,13 +44,13 @@ async function readTrack(root: string, path: string): Promise<Track> {
     };
   } catch {
     return {
-      path, title: fileTitle, artist: '', album: folder,
+      path, title: fileTitle, artist: '', albumArtist: '', album: folder,
       trackNo: null, discNo: null, duration: null, readable: false,
     };
   }
 }
 
-async function readPlaylists(root: string, known: ReadonlyMap<string, string>): Promise<Playlist[]> {
+export async function readPlaylists(root: string, known: ReadonlyMap<string, string>): Promise<Playlist[]> {
   let names: string[];
   try {
     const items = await readdir(join(root, PLAYLIST_FOLDER), { withFileTypes: true });
@@ -60,18 +62,22 @@ async function readPlaylists(root: string, known: ReadonlyMap<string, string>): 
     throw error;
   }
   const playlists = await Promise.all(
-    names.map(async (fileName) => ({
-      fileName,
-      name: fileName.slice(0, -extname(fileName).length),
-      entries: resolveEntries(
-        await readFile(join(root, PLAYLIST_FOLDER, fileName), 'utf8'),
-        PLAYLIST_FOLDER,
-        known,
-      ),
-    })),
+    names.map(async (fileName) => {
+      const text = await readFile(join(root, PLAYLIST_FOLDER, fileName), 'utf8');
+      return {
+        fileName,
+        name: fileName.slice(0, -extname(fileName).length),
+        entries: resolveEntries(text, PLAYLIST_FOLDER, known),
+        text,
+        // Bytes that are not UTF-8 decode to this replacement character.
+        readOnly: text.includes(String.fromCharCode(0xfffd)),
+      };
+    }),
   );
   return playlists.sort((a, b) => a.name.localeCompare(b.name));
 }
+
+export const knownPaths = (paths: readonly string[]) => new Map(paths.map((p) => [pathKey(p), p]));
 
 export async function readLibrary(
   root: string,
@@ -90,6 +96,6 @@ export async function readLibrary(
     }
   };
   await Promise.all(Array.from({ length: 8 }, worker));
-  const known = new Map(paths.map((p) => [pathKey(p), p]));
-  return { root, tracks, playlists: await readPlaylists(root, known) };
+  const playlists = await readPlaylists(root, knownPaths(paths));
+  return { root, tracks, playlists, canSave: await canSave(root) };
 }

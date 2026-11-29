@@ -5,6 +5,8 @@ export interface Track {
   path: string;
   title: string;
   artist: string;
+  /** The album's artist, or the song's artist when the file names none. */
+  albumArtist: string;
   album: string;
   trackNo: number | null;
   discNo: number | null;
@@ -19,18 +21,41 @@ export interface PlaylistEntry {
   raw: string;
   /** Matching Track.path, or null when the file is not on the card. */
   path: string | null;
+  /** Comment lines ("#...") written above it, which move with it. */
+  comments: string[];
 }
 
 export interface Playlist {
   fileName: string;
   name: string;
   entries: PlaylistEntry[];
+  /** The file exactly as read, to notice if it changes before a save. */
+  text: string;
+  /** True when the file is not valid UTF-8, so rewriting it could damage names. */
+  readOnly: boolean;
 }
+
+export interface PlaylistChange {
+  /** Existing file name, or null for a new playlist. */
+  file: string | null;
+  /** The text that file had when it was read. */
+  base: string | null;
+  /** Name without extension, or null to delete. */
+  name: string | null;
+  entries: { raw: string; comments: string[] }[];
+}
+
+export type SaveResult =
+  | { kind: 'saved'; backup: string | null }
+  | { kind: 'cancelled' }
+  | { kind: 'failed'; message: string };
 
 export interface Library {
   root: string;
   tracks: Track[];
   playlists: Playlist[];
+  /** False while saving to this card is switched off. */
+  canSave: boolean;
 }
 
 export type CardState =
@@ -44,4 +69,7 @@ export interface CardApi {
   onState(listener: (state: CardState) => void): void;
   chooseFolder(): Promise<void>;
   rescan(): Promise<void>;
+  save(changes: PlaylistChange[], summary: string[]): Promise<SaveResult>;
+  /** Tells the app whether closing the window would lose edits. */
+  setUnsaved(unsaved: boolean): void;
 }

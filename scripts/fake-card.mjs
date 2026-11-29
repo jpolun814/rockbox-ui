@@ -18,7 +18,17 @@ function crc(bytes, polynomial, bits) {
   return value;
 }
 
-/** An uncompressed ("verbatim") mono 16-bit FLAC file: small to write, valid to every decoder. */
+/** The frame number, coded the way UTF-8 codes a character. */
+function coded(n) {
+  if (n < 0x80) return [n];
+  if (n < 0x800) return [0xc0 | (n >> 6), 0x80 | (n & 63)];
+  return [0xe0 | (n >> 12), 0x80 | ((n >> 6) & 63), 0x80 | (n & 63)];
+}
+
+/**
+ * A mono 16-bit FLAC file, valid to every decoder. With a pitch it holds an uncompressed
+ * tone; without one it is silence, which takes only a few bytes per frame.
+ */
 export function flac({ seconds, hertz, tags }) {
   const total = Math.ceil((seconds * RATE) / BLOCK) * BLOCK;
   const info = Buffer.alloc(34);
@@ -42,12 +52,11 @@ export function flac({ seconds, hertz, tags }) {
   const parts = [Buffer.from('fLaC'), header(0, info.length), info, header(0x84, comments.length), comments];
 
   for (let frame = 0; frame < total / BLOCK; frame++) {
-    // Frame numbers are UTF-8 coded; these files stay well under the two-byte limit.
-    const number = frame < 128 ? [frame] : [0xc0 | (frame >> 6), 0x80 | (frame & 63)];
-    const head = Buffer.from([0xff, 0xf8, 0xc9, 0x08, ...number]);
-    const samples = Buffer.alloc(1 + BLOCK * 2);
-    samples[0] = 0x02;
-    for (let i = 0; i < BLOCK; i++) {
+    const head = Buffer.from([0xff, 0xf8, 0xc9, 0x08, ...coded(frame)]);
+    // Subframe type 0 is one value repeated; type 1 lists every sample.
+    const samples = Buffer.alloc(hertz ? 1 + BLOCK * 2 : 3);
+    samples[0] = hertz ? 0x02 : 0x00;
+    for (let i = 0; hertz && i < BLOCK; i++) {
       const t = (frame * BLOCK + i) / RATE;
       samples.writeInt16BE(Math.round(3000 * Math.sin(2 * Math.PI * hertz * t)), 1 + i * 2);
     }

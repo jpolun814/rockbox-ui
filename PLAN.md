@@ -14,7 +14,8 @@ A desktop app for managing the music and playlists on the SD card of a Rockbox p
 
 | Screen | What you can do |
 |---|---|
-| Library | See every song on the card; search; sort by title, artist or album; add songs to a playlist |
+| Library | See every song on the card, sorted by title; search; sort by artist, album or time; add songs to a playlist |
+| Albums and Artists | Browse covers and open one album or artist; right-click any song to jump to its album or artist |
 | Playlists | Create, rename, delete; reorder by dragging; remove songs; get a warning before adding a repeat |
 | Duplicates | See repeated playlist entries and songs stored twice; choose which copy to keep |
 | Import | Pick Qobuz zips; preview what will be added; copy to both the card and the Music folder |
@@ -51,4 +52,4 @@ Development and tests use a pretend card (a folder of sample files). The real ca
 
 ## Not in the first version
 
-Tag editing, ratings, play counts, smart playlists, format conversion, album art management, tidying the loose top-level files, and releases for Mac or Linux.
+Tag editing, ratings, play counts, smart playlists, format conversion, changing album art (it is shown, not edited), tidying the loose top-level files, and releases for Mac or Linux.

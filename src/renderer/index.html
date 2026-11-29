@@ -2,15 +2,18 @@
 <html lang="en">
 <head>
   <meta charset="utf-8">
-  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; media-src card:; connect-src card:">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; img-src 'self' card:; media-src card:; connect-src card:">
   <title>Rockbox UI</title>
   <link rel="stylesheet" href="styles.css">
 </head>
 <body>
   <nav id="sidebar">
     <button class="nav" id="nav-library">Library</button>
+    <button class="nav" id="nav-albums">Albums</button>
+    <button class="nav" id="nav-artists">Artists</button>
     <h2>Playlists</h2>
     <div id="playlists"></div>
+    <button class="nav" id="new-playlist">+ New playlist</button>
     <div class="card-buttons">
       <button id="rescan">Rescan</button>
       <button id="choose">Choose folder…</button>
@@ -23,15 +26,30 @@
         <h1 id="heading">Library</h1>
         <p id="summary"></p>
       </div>
-      <button id="repeats" aria-pressed="false" hidden>Show repeats only</button>
       <input id="search" type="search" placeholder="Search title, artist, album">
     </header>
+    <div id="tools">
+      <select id="add-to" aria-label="Add the selected songs to a playlist"></select>
+      <button id="remove">Remove from playlist</button>
+      <button id="repeats" aria-pressed="false">Show repeats only</button>
+      <button id="remove-repeats">Remove all repeats</button>
+      <span id="hint"></span>
+      <button id="rename">Rename</button>
+      <button id="delete">Delete playlist</button>
+    </div>
+    <div id="pending" hidden>
+      <span id="pending-text"></span>
+      <button id="undo">Undo</button>
+      <button id="discard">Discard changes</button>
+      <button id="save">Save</button>
+    </div>
     <div id="message"></div>
+    <div id="grid" hidden></div>
     <div id="scroller">
       <table>
         <thead>
           <tr>
-            <th class="num" data-sort="number">#</th>
+            <th class="art" aria-label="Cover"></th>
             <th data-sort="title">Title</th>
             <th data-sort="artist">Artist</th>
             <th data-sort="album">Album</th>
@@ -49,6 +67,7 @@
       <button id="play" title="Play or pause (space)" aria-label="Play">▶</button>
       <button id="next" title="Next" aria-label="Next">⏭</button>
     </div>
+    <img id="now-art" class="cover" src="default-cover.svg" alt="">
     <div class="now">
       <div id="now-title">Nothing playing</div>
       <div id="now-artist"></div>
@@ -58,6 +77,17 @@
     <span id="length">0:00</span>
     <label class="volume">Volume <input id="volume" type="range" min="0" max="100" value="80"></label>
   </footer>
+
+  <div id="menu" role="menu" hidden></div>
+
+  <dialog id="ask">
+    <form method="dialog">
+      <p id="ask-text"></p>
+      <input id="ask-input" type="text" autocomplete="off">
+      <p id="ask-problem"></p>
+      <div id="ask-buttons"></div>
+    </form>
+  </dialog>
 
   <audio id="audio" preload="auto"></audio>
   <script type="module" src="app.js"></script>

@@ -9,7 +9,8 @@
     "build": "tsc && node scripts/copy-static.mjs",
     "start": "npm run build && electron .",
     "test": "npm run build && node --test \"dist/test/*.test.js\"",
-    "postinstall": "install-electron"
+    "postinstall": "install-electron",
+    "practice": "npm run build && node scripts/practice-card.mjs"
   },
   "dependencies": {
     "music-metadata": "^13.0.3"

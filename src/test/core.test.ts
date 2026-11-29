@@ -3,8 +3,9 @@ import { mkdtemp, readdir, readFile, rm, stat } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { after, before, test } from 'node:test';
+import { parseBuffer } from 'music-metadata';
 import { readLibrary } from '../core/library.js';
-import { cardPath, playlistLines } from '../core/playlist.js';
+import { cardPath, parsePlaylist } from '../core/playlist.js';
 import { serveAudio } from '../main/serve-audio.js';
 
 let root = '';
@@ -28,7 +29,8 @@ async function snapshot(folder: string): Promise<string[]> {
 }
 
 test('playlist lines skip the byte-order mark, comments and blanks', () => {
-  assert.deepEqual(playlistLines('﻿#EXTM3U\r\n/a.flac\r\n\r\n#EXTINF:1,x\r\nb.flac\n'), ['/a.flac', 'b.flac']);
+  const file = String.fromCharCode(0xfeff) + '#EXTM3U\r\n/a.flac\r\n\r\n#EXTINF:1,x\r\nb.flac\n';
+  assert.deepEqual(parsePlaylist(file).lines.map((l) => l.raw), ['/a.flac', 'b.flac']);
 });
 
 test('playlist lines become paths from the card root', () => {
@@ -52,6 +54,15 @@ test('reads songs and playlists without changing the card', async () => {
   assert.equal(mix?.name, 'Mix');
   assert.deepEqual(mix?.entries.map((e) => e.path !== null), [true, true, true, true, false]);
   assert.deepEqual(await snapshot(root), beforeRead);
+});
+
+test('silent practice songs keep their length', async () => {
+  const { flac } = await import(new URL('../../scripts/fake-card.mjs', import.meta.url).href);
+  const bytes: Buffer = flac({ seconds: 240, tags: { title: 'Quiet' } });
+  const { format, common } = await parseBuffer(bytes);
+  assert.equal(common.title, 'Quiet');
+  assert.ok(Math.abs((format.duration ?? 0) - 240) < 0.2);
+  assert.ok(bytes.length < 40_000);
 });
 
 test('serves the whole file or the part asked for', async () => {

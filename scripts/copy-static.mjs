@@ -2,6 +2,6 @@
 import { copyFileSync, mkdirSync } from 'node:fs';
 
 mkdirSync('dist/renderer', { recursive: true });
-for (const file of ['index.html', 'styles.css']) {
+for (const file of ['index.html', 'styles.css', 'default-cover.svg']) {
   copyFileSync(`src/renderer/${file}`, `dist/renderer/${file}`);
 }

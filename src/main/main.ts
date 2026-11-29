@@ -2,13 +2,17 @@ import { app, BrowserWindow, dialog, ipcMain, Menu, protocol } from 'electron';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { findCard, isCard } from '../core/find-card.js';
-import { readLibrary } from '../core/library.js';
-import type { CardState } from '../shared/types.js';
+import { knownPaths, PLAYLIST_FOLDER, readLibrary, readPlaylists } from '../core/library.js';
+import { canSave, savePlaylists } from '../core/save.js';
+import type { CardState, PlaylistChange, SaveResult } from '../shared/types.js';
+import { coverFor, forgetCovers } from './art.js';
 import { serveAudio } from './serve-audio.js';
 
 const here = fileURLToPath(new URL('.', import.meta.url));
 // Lets tests (and anyone without the player handy) point the app at a folder.
 const forcedRoot = process.env.ROCKBOX_UI_CARD ?? null;
+// A separate profile, so a practice card and the real one can be open side by side.
+if (forcedRoot) app.setPath('userData', `${app.getPath('userData')}-practice`);
 
 protocol.registerSchemesAsPrivileged([
   { scheme: 'card', privileges: { stream: true, supportFetchAPI: true, standard: true, secure: true, corsEnabled: true } },
@@ -18,6 +22,7 @@ let window: BrowserWindow | null = null;
 let state: CardState = { kind: 'none' };
 let chosenRoot: string | null = forcedRoot;
 let loading = false;
+let unsaved = false;
 
 function publish(next: CardState): void {
   state = next;
@@ -32,6 +37,7 @@ async function load(root: string): Promise<void> {
   try {
     let shown = 0;
     publish({ kind: 'loading', root, done: 0, total: 0 });
+    forgetCovers();
     const library = await readLibrary(root, (done, total) => {
       if (done - shown >= 25 || done === total) {
         shown = done;
@@ -52,14 +58,54 @@ async function watchCard(): Promise<void> {
     const root = currentRoot();
     if (root && !(await isCard(root))) publish({ kind: 'none' });
     if (state.kind === 'none') {
-      const found = chosenRoot && (await isCard(chosenRoot)) ? chosenRoot : await findCard();
+      // When started on a particular folder, never wander off to a real card.
+      const found = chosenRoot && (await isCard(chosenRoot)) ? chosenRoot : forcedRoot ? null : await findCard();
       if (found) await load(found);
     }
   }
   setTimeout(watchCard, 2000);
 }
 
+/** Shows what will change, then writes it. */
+async function save(changes: PlaylistChange[], summary: string[]): Promise<SaveResult> {
+  if (state.kind !== 'ready') return { kind: 'failed', message: 'The card is not connected.' };
+  const { library } = state;
+  if (!(await canSave(library.root))) {
+    return { kind: 'failed', message: 'Saving to this card is switched off for now.' };
+  }
+  const answer = await dialog.showMessageBox(window!, {
+    message: `Save these changes to ${library.root}?`,
+    detail: `${summary.join('\n')}\n\nThe playlists being changed are backed up first.`,
+    buttons: ['Save', 'Cancel'],
+    defaultId: 0,
+    cancelId: 1,
+  });
+  if (answer.response !== 0) return { kind: 'cancelled' };
+  const stamp = new Date().toISOString().replace(/[:.]/g, '-');
+  let result: SaveResult;
+  try {
+    const backup = await savePlaylists(
+      join(library.root, PLAYLIST_FOLDER),
+      changes,
+      join(app.getPath('userData'), 'playlist-backups', stamp),
+    );
+    result = { kind: 'saved', backup };
+  } catch (error) {
+    result = { kind: 'failed', message: (error as Error).message };
+  }
+  // Show what is really on the card now, without rereading every song.
+  try {
+    const known = knownPaths(library.tracks.map((t) => t.path));
+    publish({ kind: 'ready', library: { ...library, playlists: await readPlaylists(library.root, known) } });
+  } catch {
+    publish({ kind: 'none' });
+  }
+  return result;
+}
+
 function registerHandlers(): void {
+  ipcMain.handle('card:save', (_event, changes: PlaylistChange[], summary: string[]) => save(changes, summary));
+  ipcMain.on('card:unsaved', (_event, value: boolean) => (unsaved = value));
   ipcMain.handle('card:get', () => state);
   ipcMain.handle('card:rescan', async () => {
     const root = currentRoot();
@@ -84,16 +130,23 @@ function registerHandlers(): void {
     await load(root);
   });
 
-  // card://audio/<path from the card's root>. Only songs found on the card are served.
+  // card://audio/<path> and card://art/<path>, with paths from the card's root.
+  // Only songs found on the card are served.
   protocol.handle('card', async (request) => {
-    const path = decodeURIComponent(new URL(request.url).pathname.slice(1));
-    if (state.kind !== 'ready' || !state.library.tracks.some((t) => t.path === path)) {
-      return new Response(null, { status: 404 });
-    }
+    const url = new URL(request.url);
+    const path = decodeURIComponent(url.pathname.slice(1));
+    const missing = () => new Response(null, { status: 404 });
+    if (state.kind !== 'ready') return missing();
+    const { root, tracks } = state.library;
+    const track = tracks.find((t) => t.path === path);
+    if (!track) return missing();
     try {
-      return await serveAudio(join(state.library.root, path), request.headers.get('range'));
+      if (url.host !== 'art') return await serveAudio(join(root, path), request.headers.get('range'));
+      const cover = await coverFor(root, track);
+      if (!cover) return missing();
+      return new Response(new Uint8Array(cover), { headers: { 'Content-Type': 'image/jpeg' } });
     } catch {
-      return new Response(null, { status: 404 });
+      return missing();
     }
   });
 }
@@ -104,12 +157,23 @@ function createWindow(): void {
     height: 760,
     minWidth: 760,
     minHeight: 480,
-    title: 'Rockbox UI',
+    title: forcedRoot ? 'Rockbox UI (practice card)' : 'Rockbox UI',
     webPreferences: { preload: join(here, 'preload.cjs') },
   });
   // The page is local and never needs to go anywhere else.
   window.webContents.on('will-navigate', (event) => event.preventDefault());
   window.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
+  window.on('page-title-updated', (event) => event.preventDefault());
+  window.on('close', (event) => {
+    if (!unsaved) return;
+    const choice = dialog.showMessageBoxSync(window!, {
+      message: 'Close without saving your playlist changes?',
+      buttons: ['Keep editing', 'Discard changes'],
+      defaultId: 0,
+      cancelId: 0,
+    });
+    if (choice === 0) event.preventDefault();
+  });
   window.on('closed', () => (window = null));
   void window.loadFile(join(here, '../renderer/index.html'));
 }

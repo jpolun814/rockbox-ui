@@ -11,6 +11,8 @@ const api: CardApi = {
   },
   chooseFolder: () => ipcRenderer.invoke('card:choose'),
   rescan: () => ipcRenderer.invoke('card:rescan'),
+  save: (changes, summary) => ipcRenderer.invoke('card:save', changes, summary),
+  setUnsaved: (unsaved) => ipcRenderer.send('card:unsaved', unsaved),
 };
 
 contextBridge.exposeInMainWorld('card', api);
