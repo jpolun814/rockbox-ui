@@ -93,9 +93,7 @@ footer { grid-column: 1 / -1; display: flex; align-items: center; gap: 12px; pad
 .tile span, .tile small { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 .tile small { color: var(--muted); }
 
-#dupes, #import { flex: 1; overflow: auto; padding: 0 14px 14px; }
-.where { margin: 0 0 10px; white-space: pre-line; color: var(--muted); user-select: text; }
-.problem { color: var(--warn); }
+#dupes { flex: 1; overflow: auto; padding: 0 14px 14px; }
 .dupe-bar { position: sticky; top: 0; z-index: 1; display: flex; align-items: center; gap: 10px; padding: 6px 0 10px; background: Canvas; }
 .dupe-bar button { padding: 5px 12px; white-space: nowrap; }
 .dupe { margin-bottom: 12px; border: 1px solid var(--line); border-radius: 8px; overflow: hidden; }

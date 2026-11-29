@@ -5,7 +5,7 @@ Electron and TypeScript. Needs Node.js 26. Electron was chosen to run on Windows
 ## Ground rules
 
 - The card is the library. The app reads it directly and keeps no second copy to sync.
-- The Music folder only gains files. Nothing in it is deleted, renamed, moved or overwritten.
+- Music stored on the computer is never deleted, renamed, moved or overwritten.
 - Nothing on the card changes without the user's say-so.
 - Playlists are backed up to the computer before they are rewritten.
 - A song is removed from the card only after confirmation, and only once the playlists that use it can be pointed at the kept copy.
@@ -23,12 +23,12 @@ Electron and TypeScript. Needs Node.js 26. Electron was chosen to run on Windows
 
 - `npm install`, then `npm start`.
 - `npm test` builds and runs the tests.
-- `npm run practice` opens a stand-in made from the connected card (your playlists and song names, silence for audio) with its own pretend Music folder. It is kept in `%LOCALAPPDATA%\rockbox-ui-practice-card`, or in your home folder outside Windows; delete it to start over. To try Import, pick the made-up album zip that the file window opens on.
+- `npm run practice` opens a stand-in made from the connected card (your playlists and song names, silence for audio). It is kept in `%LOCALAPPDATA%\rockbox-ui-practice-card`, or in your home folder outside Windows; delete it to start over.
 - `node scripts/fake-card.mjs <empty folder>` makes a small pretend card. Open it with "Choose folder…".
 
 ## Safety switches
 
-Saving, removing and importing can each be switched off for real cards, by the `REAL_CARD_…` constants in `src/core`, until they have been tried on a practice card. Import is currently off. When turning it on, update the note about it in the README.
+Saving and removing can each be switched off for real cards, by the `REAL_CARD_…` constants in `src/core`, until they have been tried on a practice card.
 
 ## Building and releasing
 

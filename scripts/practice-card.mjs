@@ -2,14 +2,12 @@
 // silence in place of each song. The real card is only read. Delete the practice folder
 // to start over.
 import { spawn } from 'node:child_process';
-import { createWriteStream, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { copyFile, readdir } from 'node:fs/promises';
 import { createRequire } from 'node:module';
 import { homedir } from 'node:os';
 import { dirname, join, posix } from 'node:path';
-import { pipeline } from 'node:stream/promises';
 import { parseFile } from 'music-metadata';
-import { ZipFile } from 'yazl';
 import { findDuplicates } from '../dist/core/duplicates.js';
 import { findCard } from '../dist/core/find-card.js';
 import { readLibrary } from '../dist/core/library.js';
@@ -68,24 +66,8 @@ const marker = join(target, PRACTICE_MARKER);
 if (!existsSync(marker) || readFileSync(marker, 'utf8') !== MARKER_TEXT) {
   // From an earlier version, or left over from an interrupted build.
   rmSync(target, { recursive: true, force: true });
-  rmSync(`${target}-music`, { recursive: true, force: true });
   await build();
 }
-mkdirSync(`${target}-music`, { recursive: true });
-
-// A made-up album to try the Import screen with, laid out like a downloaded album.
-const sample = join(`${target}-downloads`, 'Practice Band - Practice Album.zip');
-if (!existsSync(sample)) {
-  mkdirSync(dirname(sample), { recursive: true });
-  const zip = new ZipFile();
-  for (const [number, title, hertz] of [[1, 'Low Tone', 262], [2, 'Middle Tone', 330], [3, 'High Tone', 392]]) {
-    const tags = { title, artist: 'Practice Band', albumartist: 'Practice Band', album: 'Practice Album', tracknumber: number };
-    zip.addBuffer(flac({ seconds: 5, hertz, tags }), `Practice Band - Practice Album/0${number} ${title}.flac`);
-  }
-  zip.end();
-  await pipeline(zip.outputStream, createWriteStream(sample));
-}
-console.log(`Practice zip: ${sample}`);
 console.log(`Practice card: ${target}`);
 if (process.argv.includes('--build-only')) process.exit(0);
 

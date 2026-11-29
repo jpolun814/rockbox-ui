@@ -14,17 +14,13 @@
     "dist": "npm run build && electron-builder --publish never"
   },
   "dependencies": {
-    "music-metadata": "^13.0.3",
-    "yauzl": "^3.4.0"
+    "music-metadata": "^13.0.3"
   },
   "devDependencies": {
     "@types/node": "^26.6.11",
-    "@types/yauzl": "^3.4.0",
-    "@types/yazl": "^3.3.1",
     "electron": "^45.5.0",
     "electron-builder": "^26.18.0",
-    "typescript": "^7.0.2",
-    "yazl": "^3.3.1"
+    "typescript": "^7.0.2"
   },
   "build": {
     "appId": "org.rockboxui.app",

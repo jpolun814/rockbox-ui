@@ -51,15 +51,9 @@ Nothing changes on the card until you click **Save**. **Undo** and **Discard cha
 
 Different recordings or releases of a song are not treated as duplicates. For formats other than FLAC and MP3, only identical files are found.
 
-## Import new music
-
-**Import** is for albums you have downloaded as zip files. It shows what is new, then copies it to both the card and your Music folder. Click **Change…** to use a different folder. Files that already exist are never overwritten.
-
-> Importing is switched off in the current version. You can preview what a zip contains, but not copy it.
-
 ## Keeping your music safe
 
-- The app only ever adds to your Music folder. It never deletes or changes anything there.
+- The app works on the card. It never changes or deletes the music stored on your computer.
 - Removing duplicates deletes files from the card for good. It lists them and asks first, and one copy of each song is kept.
 - Before playlists are changed, the old versions are copied to your computer:
   - Windows: `%APPDATA%\rockbox-ui\playlist-backups`
