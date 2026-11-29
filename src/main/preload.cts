@@ -1,0 +1,16 @@
+// CommonJS because Electron's sandboxed preload cannot be an ES module.
+import electron = require('electron');
+import type { CardApi, CardState } from '../shared/types.js' with { 'resolution-mode': 'import' };
+
+const { contextBridge, ipcRenderer } = electron;
+
+const api: CardApi = {
+  getState: () => ipcRenderer.invoke('card:get'),
+  onState: (listener) => {
+    ipcRenderer.on('card:state', (_event, state: CardState) => listener(state));
+  },
+  chooseFolder: () => ipcRenderer.invoke('card:choose'),
+  rescan: () => ipcRenderer.invoke('card:rescan'),
+};
+
+contextBridge.exposeInMainWorld('card', api);

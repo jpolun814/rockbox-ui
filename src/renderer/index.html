@@ -1,0 +1,65 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; media-src card:; connect-src card:">
+  <title>Rockbox UI</title>
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <nav id="sidebar">
+    <button class="nav" id="nav-library">Library</button>
+    <h2>Playlists</h2>
+    <div id="playlists"></div>
+    <div class="card-buttons">
+      <button id="rescan">Rescan</button>
+      <button id="choose">Choose folder…</button>
+    </div>
+  </nav>
+
+  <main>
+    <header>
+      <div>
+        <h1 id="heading">Library</h1>
+        <p id="summary"></p>
+      </div>
+      <button id="repeats" aria-pressed="false" hidden>Show repeats only</button>
+      <input id="search" type="search" placeholder="Search title, artist, album">
+    </header>
+    <div id="message"></div>
+    <div id="scroller">
+      <table>
+        <thead>
+          <tr>
+            <th class="num" data-sort="number">#</th>
+            <th data-sort="title">Title</th>
+            <th data-sort="artist">Artist</th>
+            <th data-sort="album">Album</th>
+            <th class="time" data-sort="duration">Time</th>
+          </tr>
+        </thead>
+        <tbody id="rows"></tbody>
+      </table>
+    </div>
+  </main>
+
+  <footer>
+    <div class="transport">
+      <button id="previous" title="Previous" aria-label="Previous">⏮</button>
+      <button id="play" title="Play or pause (space)" aria-label="Play">▶</button>
+      <button id="next" title="Next" aria-label="Next">⏭</button>
+    </div>
+    <div class="now">
+      <div id="now-title">Nothing playing</div>
+      <div id="now-artist"></div>
+    </div>
+    <span id="elapsed">0:00</span>
+    <input id="seek" type="range" min="0" max="1000" value="0" aria-label="Seek" disabled>
+    <span id="length">0:00</span>
+    <label class="volume">Volume <input id="volume" type="range" min="0" max="100" value="80"></label>
+  </footer>
+
+  <audio id="audio" preload="auto"></audio>
+  <script type="module" src="app.js"></script>
+</body>
+</html>

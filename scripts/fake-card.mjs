@@ -1,0 +1,95 @@
+// Makes a pretend card with short generated tones, for development and tests.
+// Usage: node scripts/fake-card.mjs <empty or new folder>
+import { mkdirSync, readdirSync, writeFileSync } from 'node:fs';
+import { dirname, join, resolve } from 'node:path';
+import { pathToFileURL } from 'node:url';
+
+const RATE = 44100;
+const BLOCK = 4096;
+
+function crc(bytes, polynomial, bits) {
+  let value = 0;
+  const top = 1 << (bits - 1);
+  const mask = (1 << bits) - 1;
+  for (const byte of bytes) {
+    value ^= byte << (bits - 8);
+    for (let i = 0; i < 8; i++) value = ((value & top ? (value << 1) ^ polynomial : value << 1) & mask);
+  }
+  return value;
+}
+
+/** An uncompressed ("verbatim") mono 16-bit FLAC file: small to write, valid to every decoder. */
+export function flac({ seconds, hertz, tags }) {
+  const total = Math.ceil((seconds * RATE) / BLOCK) * BLOCK;
+  const info = Buffer.alloc(34);
+  info.writeUInt16BE(BLOCK, 0);
+  info.writeUInt16BE(BLOCK, 2);
+  // 20 bits rate, 3 bits channels-1, 5 bits depth-1, 36 bits sample count.
+  info.writeBigUInt64BE((BigInt(RATE) << 44n) | (15n << 36n) | BigInt(total), 10);
+
+  const text = (value) => {
+    const body = Buffer.from(value, 'utf8');
+    const length = Buffer.alloc(4);
+    length.writeUInt32LE(body.length);
+    return Buffer.concat([length, body]);
+  };
+  const entries = Object.entries(tags).map(([key, value]) => text(`${key.toUpperCase()}=${value}`));
+  const count = Buffer.alloc(4);
+  count.writeUInt32LE(entries.length);
+  const comments = Buffer.concat([text('fake-card'), count, ...entries]);
+
+  const header = (type, length) => Buffer.from([type, length >> 16, (length >> 8) & 255, length & 255]);
+  const parts = [Buffer.from('fLaC'), header(0, info.length), info, header(0x84, comments.length), comments];
+
+  for (let frame = 0; frame < total / BLOCK; frame++) {
+    // Frame numbers are UTF-8 coded; these files stay well under the two-byte limit.
+    const number = frame < 128 ? [frame] : [0xc0 | (frame >> 6), 0x80 | (frame & 63)];
+    const head = Buffer.from([0xff, 0xf8, 0xc9, 0x08, ...number]);
+    const samples = Buffer.alloc(1 + BLOCK * 2);
+    samples[0] = 0x02;
+    for (let i = 0; i < BLOCK; i++) {
+      const t = (frame * BLOCK + i) / RATE;
+      samples.writeInt16BE(Math.round(3000 * Math.sin(2 * Math.PI * hertz * t)), 1 + i * 2);
+    }
+    const body = Buffer.concat([head, Buffer.from([crc(head, 0x07, 8)]), samples]);
+    const check = Buffer.alloc(2);
+    check.writeUInt16BE(crc(body, 0x8005, 16));
+    parts.push(body, check);
+  }
+  return Buffer.concat(parts);
+}
+
+export function makeFakeCard(root) {
+  mkdirSync(root, { recursive: true });
+  if (readdirSync(root).length) throw new Error(`${root} is not empty`);
+  const write = (path, data) => {
+    mkdirSync(dirname(join(root, path)), { recursive: true });
+    writeFileSync(join(root, path), data);
+  };
+  const song = (path, title, artist, album, track, hertz) =>
+    write(path, flac({ seconds: 8, hertz, tags: { title, artist, album, tracknumber: track } }));
+
+  write('.rockbox/rockbox-info.txt', 'Target: pretend\n');
+  song("Test Band - First/01 Opening.flac", 'Opening', 'Test Band', 'First', 1, 262);
+  song("Test Band - First/02 Don't Stop.flac", "Don't Stop", 'Test Band', 'First', 2, 330);
+  song('Other Act - Second’s/01 なんだよ.flac', 'なんだよ', 'Other Act', 'Second’s', 1, 392);
+  song('01-01 Loose Song.flac', 'Loose Song', 'Test Band', 'First', 3, 440);
+  write('Broken/not really audio.flac', 'this is not audio');
+  write(
+    'Playlists/Mix.m3u8',
+    [
+      '/<microSD0>/Test Band - First/01 Opening.flac',
+      "/<microSD0>/Test Band - First/02 Don't Stop.flac",
+      '/<microSD0>/Other Act - Second’s/01 なんだよ.flac',
+      '/<microSD0>/Test Band - First/01 Opening.flac',
+      '/<microSD0>/Gone/00 Deleted.flac',
+      '',
+    ].join('\n'),
+  );
+}
+
+if (import.meta.url === pathToFileURL(process.argv[1] ?? '').href) {
+  if (!process.argv[2]) throw new Error('Give a folder to create the pretend card in.');
+  makeFakeCard(resolve(process.argv[2]));
+  console.log(`Pretend card written to ${resolve(process.argv[2])}`);
+}
