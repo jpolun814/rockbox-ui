@@ -29,7 +29,7 @@ function coded(n) {
  * A mono 16-bit FLAC file, valid to every decoder. With a pitch it holds an uncompressed
  * tone; without one it is silence, which takes only a few bytes per frame.
  */
-export function flac({ seconds, hertz, tags }) {
+export function flac({ seconds, hertz, tags, mark = 0, verbatim = false }) {
   const total = Math.ceil((seconds * RATE) / BLOCK) * BLOCK;
   const info = Buffer.alloc(34);
   info.writeUInt16BE(BLOCK, 0);
@@ -54,8 +54,13 @@ export function flac({ seconds, hertz, tags }) {
   for (let frame = 0; frame < total / BLOCK; frame++) {
     const head = Buffer.from([0xff, 0xf8, 0xc9, 0x08, ...coded(frame)]);
     // Subframe type 0 is one value repeated; type 1 lists every sample.
-    const samples = Buffer.alloc(hertz ? 1 + BLOCK * 2 : 3);
-    samples[0] = hertz ? 0x02 : 0x00;
+    const listed = hertz || verbatim;
+    const samples = Buffer.alloc(listed ? 1 + BLOCK * 2 : 3);
+    samples[0] = listed ? 0x02 : 0x00;
+    // In silence, the first frames spell out "mark" in values far too quiet to hear,
+    // so that two silent songs of one length are not the same audio.
+    const quiet = frame < 8 ? (mark >>> (frame * 4)) & 15 : 0;
+    if (!hertz) for (let at = 1; at < samples.length; at += 2) samples.writeInt16BE(quiet, at);
     for (let i = 0; hertz && i < BLOCK; i++) {
       const t = (frame * BLOCK + i) / RATE;
       samples.writeInt16BE(Math.round(3000 * Math.sin(2 * Math.PI * hertz * t)), 1 + i * 2);

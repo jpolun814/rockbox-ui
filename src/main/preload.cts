@@ -13,6 +13,11 @@ const api: CardApi = {
   rescan: () => ipcRenderer.invoke('card:rescan'),
   save: (changes, summary) => ipcRenderer.invoke('card:save', changes, summary),
   setUnsaved: (unsaved) => ipcRenderer.send('card:unsaved', unsaved),
+  findDuplicates: () => ipcRenderer.invoke('card:duplicates'),
+  onDuplicateProgress: (listener) => {
+    ipcRenderer.on('card:duplicate-progress', (_event, done: number, total: number) => listener(done, total));
+  },
+  removeDuplicates: (choices) => ipcRenderer.invoke('card:remove-duplicates', choices),
 };
 
 contextBridge.exposeInMainWorld('card', api);

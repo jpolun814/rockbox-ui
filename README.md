@@ -2,7 +2,9 @@
 
 A desktop app for managing the music and playlists on a Rockbox player. See [PLAN.md](PLAN.md).
 
-**So far:** browse songs, albums and artists, play them, and edit playlists.
+**So far:** browse songs, albums and artists, play them, edit playlists, and find songs stored more than once.
+
+Removing duplicate songs deletes files from the card, after listing them and asking. A copy of each song stays on the card, and the Music folder is not touched.
 
 Saving changes the playlist files on the card, after showing what will change. The versions being replaced are backed up to `%APPDATA%\rockbox-ui\playlist-backups`.
 

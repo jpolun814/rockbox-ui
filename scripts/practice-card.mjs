@@ -2,18 +2,22 @@
 // silence in place of each song. The real card is only read. Delete the practice folder
 // to start over.
 import { spawn } from 'node:child_process';
-import { existsSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { copyFile, readdir } from 'node:fs/promises';
 import { createRequire } from 'node:module';
 import { homedir } from 'node:os';
 import { dirname, join, posix } from 'node:path';
 import { parseFile } from 'music-metadata';
+import { findDuplicates } from '../dist/core/duplicates.js';
 import { findCard } from '../dist/core/find-card.js';
 import { readLibrary } from '../dist/core/library.js';
 import { PRACTICE_MARKER } from '../dist/core/save.js';
 import { flac, makeFakeCard } from './fake-card.mjs';
 
 const target = join(process.env.LOCALAPPDATA ?? homedir(), 'rockbox-ui-practice-card');
+
+// Changing this rebuilds practice cards made by earlier versions.
+const MARKER_TEXT = 'Practice card made by rockbox-ui, version 3.\n';
 
 async function build() {
   const write = (path, data) => {
@@ -27,13 +31,19 @@ async function build() {
   } else {
     console.log(`Copying song names and playlists from ${real} (about half a minute)…`);
     const library = await readLibrary(real);
+    // Songs stored more than once on the real card share a mark, so the practice card
+    // has the same duplicates. (Copies that only decoding would reveal are not carried over.)
+    console.log('Looking for duplicate songs…');
+    const marks = new Map(library.tracks.map((track, index) => [track.path, index + 1]));
+    const { groups, unsure } = await findDuplicates(real, library.tracks.map((t) => t.path));
+    for (const group of [...groups, ...unsure.flatMap((u) => u.sounds)]) for (const copy of group) marks.set(copy.path, marks.get(group[0].path));
     for (const track of library.tracks) {
       const tags = { title: track.title, artist: track.artist, album: track.album };
       if (track.albumArtist) tags.albumartist = track.albumArtist;
       if (track.trackNo !== null) tags.tracknumber = track.trackNo;
       if (track.discNo !== null) tags.discnumber = track.discNo;
       // MP3 names are kept so playlists still match; they just will not play.
-      write(track.path, track.path.toLowerCase().endsWith('.flac') ? flac({ seconds: track.duration ?? 1, tags }) : '');
+      write(track.path, track.path.toLowerCase().endsWith('.flac') ? flac({ seconds: Math.max(1, track.duration ?? 1), tags, mark: marks.get(track.path) }) : '');
     }
     // One cover per album folder, so the practice card has pictures too.
     const folders = new Set();
@@ -49,11 +59,12 @@ async function build() {
       await copyFile(join(real, 'Playlists', name), join(target, 'Playlists', name));
     }
   }
-  write(PRACTICE_MARKER, 'This folder is a practice card made by rockbox-ui.\n');
+  write(PRACTICE_MARKER, MARKER_TEXT);
 }
 
-if (!existsSync(join(target, PRACTICE_MARKER))) {
-  // Left over from an interrupted build.
+const marker = join(target, PRACTICE_MARKER);
+if (!existsSync(marker) || readFileSync(marker, 'utf8') !== MARKER_TEXT) {
+  // From an earlier version, or left over from an interrupted build.
   rmSync(target, { recursive: true, force: true });
   await build();
 }

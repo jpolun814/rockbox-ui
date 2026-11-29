@@ -5,6 +5,7 @@ import {
 } from '../shared/edit.js';
 import type { CardApi, CardState, Library, Track } from '../shared/types.js';
 import { askName, choose } from './ask.js';
+import { Duplicates } from './duplicates.js';
 import { showMenu, type MenuItem } from './menu.js';
 import { Player, showArt } from './player.js';
 
@@ -44,9 +45,9 @@ let tracks = new Map<string, Track>();
 let view: string | null = null;
 let browse: Browse | null = null;
 /** Which of the three ways into the library is showing. */
-let section: 'songs' | 'albums' | 'artists' = 'songs';
+let section: 'songs' | 'albums' | 'artists' | 'duplicates' = 'songs';
 /** Where each grid was scrolled to, so that coming back lands in the same place. */
-const gridScroll = { songs: 0, albums: 0, artists: 0 };
+const gridScroll = { songs: 0, albums: 0, artists: 0, duplicates: 0 };
 let repeatsOnly = false;
 let sort: { key: SortKey; direction: 1 | -1 } | null = null;
 let shown: Row[] = [];
@@ -94,7 +95,33 @@ function edit(draft: Draft): void {
   render();
 }
 
-const showingGrid = () => !view && !browse && section !== 'songs';
+const showingGrid = () => !view && !browse && (section === 'albums' || section === 'artists');
+const showingDuplicates = () => !view && !browse && section === 'duplicates';
+
+const duplicates = new Duplicates({
+  library: () => library,
+  play: (track) => player.play([track], 0),
+  changed: () => {
+    if (!showingDuplicates()) return;
+    renderHeader();
+    duplicates.render();
+  },
+  blocked: () =>
+    changes().length ? 'Save or discard your playlist changes first.'
+    : library && !library.canRemove ? 'Removing from this card is switched off.'
+    : null,
+  remove: async (choices) => {
+    // Let go of any file that is about to be deleted.
+    player.stop();
+    const result = await window.card.removeDuplicates(choices);
+    if (result.kind === 'cancelled') return;
+    notice = result.kind === 'failed' ? `Not removed: ${result.message}`
+      : result.backup ? `Removed. The old playlists are in ${result.backup}` : 'Removed.';
+    duplicates.forget();
+    render();
+    void duplicates.check(() => window.card.findDuplicates());
+  },
+});
 
 function groups(): Group[] {
   if (!library) return [];
@@ -197,8 +224,19 @@ function cell(text: string, className = ''): HTMLTableCellElement {
 function renderRows(): void {
   const words = search.value.toLowerCase().split(/\s+/).filter(Boolean);
   const grid = showingGrid();
+  const dupes = showingDuplicates();
   byId('grid').hidden = !grid || !library;
-  byId('scroller').hidden = grid || !library;
+  byId('dupes').hidden = !dupes || !library;
+  byId('scroller').hidden = grid || dupes || !library;
+  search.hidden = dupes;
+  if (dupes) {
+    shown = [];
+    rowsElement.replaceChildren();
+    byId('grid').replaceChildren();
+    duplicates.render();
+    renderTools();
+    return;
+  }
   if (grid) {
     shown = [];
     rowsElement.replaceChildren();
@@ -264,10 +302,14 @@ function markPlaying(): void {
 function renderHeader(): void {
   const playlist = openPlaylist();
   const grid = showingGrid();
-  const sectionName = { songs: 'Library', albums: 'Albums', artists: 'Artists' }[section];
+  const sectionName = { songs: 'Library', albums: 'Albums', artists: 'Artists', duplicates: 'Duplicates' }[section];
   byId('heading').textContent = playlist ? playlist.name : browse ? browse.label : sectionName;
   search.placeholder = !grid ? 'Search title, artist, album'
     : section === 'albums' ? 'Search album or artist' : 'Search artist';
+  if (library && showingDuplicates()) {
+    byId('summary').textContent = duplicates.summary();
+    return;
+  }
   if (library && grid) {
     const total = groups().length;
     byId('summary').textContent = `${total} ${total === 1 ? section.slice(0, -1) : section}`;
@@ -298,7 +340,7 @@ function renderTools(): void {
   const playlist = openPlaylist();
   const editable = !!playlist && !playlist.original?.readOnly;
   const count = selectedRows().length;
-  byId('tools').hidden = !library || showingGrid();
+  byId('tools').hidden = !library || showingGrid() || showingDuplicates();
 
   const option = (value: string, text: string) => new Option(text, value);
   addTo.replaceChildren(
@@ -339,7 +381,7 @@ function renderPending(): void {
 
 function renderSidebar(): void {
   const current = view ? null : browse ? (browse.kind === 'album' ? 'albums' : 'artists') : section;
-  for (const [id, name] of [['nav-library', 'songs'], ['nav-albums', 'albums'], ['nav-artists', 'artists']] as const) {
+  for (const [id, name] of [['nav-library', 'songs'], ['nav-albums', 'albums'], ['nav-artists', 'artists'], ['nav-duplicates', 'duplicates']] as const) {
     byId(id).classList.toggle('active', current === name);
   }
   byId('new-playlist').hidden = !library;
@@ -395,12 +437,14 @@ function showState(state: CardState): void {
       notice = '';
       draftRoot = state.library.root;
     }
+    if (library?.root !== state.library.root) duplicates.forget();
     library = state.library;
     tracks = new Map(library.tracks.map((t) => [t.path, t]));
     message.textContent = '';
   } else {
     library = null;
     tracks = new Map();
+    duplicates.forget();
     player.stop();
     message.textContent =
       state.kind === 'loading' ? `Reading ${state.root} … ${state.done} of ${state.total || '?'} songs`
@@ -478,6 +522,11 @@ async function save(): Promise<void> {
 byId('nav-library').addEventListener('click', () => open(null, null, 'songs'));
 byId('nav-albums').addEventListener('click', () => open(null, null, 'albums'));
 byId('nav-artists').addEventListener('click', () => open(null, null, 'artists'));
+byId('nav-duplicates').addEventListener('click', () => {
+  notice = '';
+  open(null, null, 'duplicates');
+  void duplicates.check(() => window.card.findDuplicates());
+});
 byId('new-playlist').addEventListener('click', () => void newPlaylist());
 byId('rescan').addEventListener('click', () => void window.card.rescan());
 byId('choose').addEventListener('click', () => void window.card.chooseFolder());
@@ -704,4 +753,5 @@ byId('playlists').addEventListener('drop', (event) => {
 });
 
 window.card.onState(showState);
+window.card.onDuplicateProgress((done, total) => duplicates.progress(done, total));
 showState(await window.card.getState());

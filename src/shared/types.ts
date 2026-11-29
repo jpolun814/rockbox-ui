@@ -50,12 +50,37 @@ export type SaveResult =
   | { kind: 'cancelled' }
   | { kind: 'failed'; message: string };
 
+/** A song file as it was when the card was checked for duplicates. */
+export interface DuplicateCopy {
+  path: string;
+  size: number;
+  mtimeMs: number;
+  /** Equal for byte-for-byte identical files. */
+  fileHash: string;
+}
+
+export interface DuplicateScan {
+  /** Each group holds the same audio. */
+  groups: DuplicateCopy[][];
+  /** Same length and format, stored differently: decoding settles whether they match. */
+  unsure: { sampleRate: number; channels: number; sounds: DuplicateCopy[][] }[];
+  /** Files that could not be checked. */
+  skipped: number;
+}
+
+export interface DuplicateChoice {
+  keep: DuplicateCopy;
+  remove: DuplicateCopy[];
+}
+
 export interface Library {
   root: string;
   tracks: Track[];
   playlists: Playlist[];
   /** False while saving to this card is switched off. */
   canSave: boolean;
+  /** False while removing songs from this card is switched off. */
+  canRemove: boolean;
 }
 
 export type CardState =
@@ -72,4 +97,7 @@ export interface CardApi {
   save(changes: PlaylistChange[], summary: string[]): Promise<SaveResult>;
   /** Tells the app whether closing the window would lose edits. */
   setUnsaved(unsaved: boolean): void;
+  findDuplicates(): Promise<DuplicateScan>;
+  onDuplicateProgress(listener: (done: number, total: number) => void): void;
+  removeDuplicates(choices: DuplicateChoice[]): Promise<SaveResult>;
 }

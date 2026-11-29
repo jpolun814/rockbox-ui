@@ -4,6 +4,7 @@ import { extname, join, posix } from 'node:path';
 import { parseFile } from 'music-metadata';
 import type { Library, Playlist, Track } from '../shared/types.js';
 import { pathKey, resolveEntries } from './playlist.js';
+import { canRemove } from './remove.js';
 import { canSave } from './save.js';
 
 const AUDIO = new Set(['.flac', '.mp3']);
@@ -97,5 +98,5 @@ export async function readLibrary(
   };
   await Promise.all(Array.from({ length: 8 }, worker));
   const playlists = await readPlaylists(root, knownPaths(paths));
-  return { root, tracks, playlists, canSave: await canSave(root) };
+  return { root, tracks, playlists, canSave: await canSave(root), canRemove: await canRemove(root) };
 }

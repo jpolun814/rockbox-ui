@@ -1,10 +1,13 @@
 import { app, BrowserWindow, dialog, ipcMain, Menu, protocol } from 'electron';
+import { stat } from 'node:fs/promises';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { findDuplicates } from '../core/duplicates.js';
 import { findCard, isCard } from '../core/find-card.js';
 import { knownPaths, PLAYLIST_FOLDER, readLibrary, readPlaylists } from '../core/library.js';
+import { canRemove, planRemoval, removeDuplicates } from '../core/remove.js';
 import { canSave, savePlaylists } from '../core/save.js';
-import type { CardState, PlaylistChange, SaveResult } from '../shared/types.js';
+import type { CardState, DuplicateChoice, PlaylistChange, SaveResult } from '../shared/types.js';
 import { coverFor, forgetCovers } from './art.js';
 import { serveAudio } from './serve-audio.js';
 
@@ -103,7 +106,72 @@ async function save(changes: PlaylistChange[], summary: string[]): Promise<SaveR
   return result;
 }
 
+/** Shows exactly which files will go and what happens to playlists, then does it. */
+async function remove(choices: DuplicateChoice[]): Promise<SaveResult> {
+  if (state.kind !== 'ready') return { kind: 'failed', message: 'The card is not connected.' };
+  const { library } = state;
+  const { root } = library;
+  if (!(await canRemove(root))) {
+    return { kind: 'failed', message: 'Removing songs from this card is switched off for now.' };
+  }
+  let result: SaveResult;
+  let planned: string[] = [];
+  try {
+    const plan = await planRemoval(root, choices);
+    const shown = plan.files.slice(0, 15);
+    if (plan.files.length > shown.length) shown.push(`and ${plan.files.length - shown.length} more`);
+    const answer = await dialog.showMessageBox(window!, {
+      type: 'warning',
+      message: `Delete ${plan.files.length} ${plan.files.length === 1 ? 'file' : 'files'} from ${root}?`,
+      detail: [
+        shown.join('\n'),
+        plan.summary.length ? `Playlists:\n${plan.summary.join('\n')}` : 'No playlist needs changing.',
+        'A copy of each of these songs stays on the card, and your Music folder is not touched. The deleted files do not go to the Recycle Bin. The player may lose its place if it was resuming one of them.',
+      ].join('\n\n'),
+      buttons: ['Delete', 'Cancel'],
+      defaultId: 1,
+      cancelId: 1,
+    });
+    if (answer.response !== 0) return { kind: 'cancelled' };
+    planned = plan.files;
+    // Check once more: the card may have changed while the question was open.
+    const stamp = new Date().toISOString().replace(/[:.]/g, '-');
+    const backup = await removeDuplicates(
+      root,
+      await planRemoval(root, choices),
+      join(app.getPath('userData'), 'playlist-backups', stamp),
+    );
+    result = { kind: 'saved', backup };
+  } catch (error) {
+    result = { kind: 'failed', message: (error as Error).message };
+  }
+  // Show what is really on the card now.
+  try {
+    const gone = new Set<string>();
+    for (const path of planned) {
+      if (!(await stat(join(root, path)).then(() => true, () => false))) gone.add(path);
+    }
+    const tracks = library.tracks.filter((t) => !gone.has(t.path));
+    const playlists = await readPlaylists(root, knownPaths(tracks.map((t) => t.path)));
+    publish({ kind: 'ready', library: { ...library, tracks, playlists } });
+  } catch {
+    publish({ kind: 'none' });
+  }
+  return result;
+}
+
 function registerHandlers(): void {
+  ipcMain.handle('card:duplicates', () => {
+    if (state.kind !== 'ready') throw new Error('The card is not connected.');
+    const { root, tracks } = state.library;
+    let reported = 0;
+    return findDuplicates(root, tracks.map((t) => t.path), (done, total) => {
+      if (done - reported < total / 100) return;
+      reported = done;
+      window?.webContents.send('card:duplicate-progress', done, total);
+    });
+  });
+  ipcMain.handle('card:remove-duplicates', (_event, choices: DuplicateChoice[]) => remove(choices));
   ipcMain.handle('card:save', (_event, changes: PlaylistChange[], summary: string[]) => save(changes, summary));
   ipcMain.on('card:unsaved', (_event, value: boolean) => (unsaved = value));
   ipcMain.handle('card:get', () => state);
