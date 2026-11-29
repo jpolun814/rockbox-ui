@@ -22,6 +22,10 @@ const api: CardApi = {
   eject: () => ipcRenderer.invoke('card:eject'),
   exportPlaylist: (name, entries) => ipcRenderer.invoke('playlist:export', name, entries),
   importPlaylist: () => ipcRenderer.invoke('playlist:import'),
+  themes: () => ipcRenderer.invoke('theme:list'),
+  themeFont: (file) => ipcRenderer.invoke('theme:font', file),
+  openTheme: (name) => ipcRenderer.invoke('theme:open', name),
+  saveTheme: (design, picture) => ipcRenderer.invoke('theme:save', design, picture),
 };
 
 contextBridge.exposeInMainWorld('card', api);

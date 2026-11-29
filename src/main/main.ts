@@ -8,7 +8,9 @@ import { findCard, isCard } from '../core/find-card.js';
 import { knownPaths, readLibrary, readPlaylists } from '../core/library.js';
 import { canRemove, planRemoval, removeDuplicates } from '../core/remove.js';
 import { canSave, savePlaylists } from '../core/save.js';
+import { bitmap, cardFonts, cardThemes, fontBytes, nameState, openTheme, saveTheme } from '../core/theme.js';
 import { decodePlaylist, exportText, matchEntries } from '../core/transfer.js';
+import type { Design } from '../shared/theme.js';
 import type { CardState, DuplicateChoice, ImportedEntry, PlaylistChange, SaveResult } from '../shared/types.js';
 import { coverFor, forgetCovers } from './art.js';
 import { serveAudio } from './serve-audio.js';
@@ -219,7 +221,42 @@ async function importPlaylist(): Promise<{ name: string; entries: ImportedEntry[
   return { name: basename(file, extname(file)), entries: matchEntries(text, tracks) };
 }
 
+function connected(): string {
+  const root = currentRoot();
+  if (!root) throw new Error('The card is not connected.');
+  return root;
+}
+
+async function writeTheme(design: Design, picture: Uint8Array | null): Promise<SaveResult> {
+  try {
+    const root = connected();
+    if (!(await canSave(root))) return { kind: 'failed', message: 'Saving to this card is switched off.' };
+    const existing = await nameState(root, design.name);
+    const answer = await dialog.showMessageBox(window!, {
+      message: existing === 'replace'
+        ? `Replace the theme "${design.name}" on ${root}?`
+        : `Save the theme "${design.name}" to ${root}?`,
+      detail: 'Only the theme is written. Your music and your other themes are not changed.',
+      buttons: [existing === 'replace' ? 'Replace theme' : 'Save theme', 'Cancel'],
+      defaultId: 0,
+      cancelId: 1,
+    });
+    if (answer.response !== 0) return { kind: 'cancelled' };
+    await saveTheme(root, design, picture && bitmap(picture));
+    return { kind: 'saved', backup: null };
+  } catch (error) {
+    return { kind: 'failed', message: (error as Error).message };
+  }
+}
+
 function registerHandlers(): void {
+  ipcMain.handle('theme:list', async () => {
+    const root = connected();
+    return { themes: await cardThemes(root), fonts: await cardFonts(root) };
+  });
+  ipcMain.handle('theme:font', (_event, file: string) => fontBytes(connected(), file));
+  ipcMain.handle('theme:open', (_event, name: string) => openTheme(connected(), name));
+  ipcMain.handle('theme:save', (_event, design: Design, picture: Uint8Array | null) => writeTheme(design, picture));
   ipcMain.handle('playlist:export', (_event, name: string, entries: ImportedEntry[]) => exportPlaylist(name, entries));
   ipcMain.handle('playlist:import', () => importPlaylist());
   ipcMain.handle('card:eject', () => ejectCard());

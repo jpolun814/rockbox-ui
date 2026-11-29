@@ -1,5 +1,20 @@
 /** Shapes passed between the file-handling side and the screens. Types only. */
 
+import type { Design, FontHeights } from './theme.js';
+
+/** A theme found on the card. */
+export interface CardTheme {
+  name: string;
+  /** True when it was made here, and so can be opened and changed. */
+  editable: boolean;
+}
+
+export interface SavedTheme {
+  design: Design;
+  /** The background picture's file, if it has one. */
+  picture: Uint8Array | null;
+}
+
 /** A line of a playlist file brought in from the computer. */
 export interface ImportedEntry {
   raw: string;
@@ -132,4 +147,10 @@ export interface CardApi {
   exportPlaylist(name: string, entries: ImportedEntry[]): Promise<string | null>;
   /** Asks for a playlist file; null if cancelled. */
   importPlaylist(): Promise<{ name: string; entries: ImportedEntry[] } | null>;
+  /** The card's themes, and its fonts with their heights. */
+  themes(): Promise<{ themes: CardTheme[]; fonts: FontHeights }>;
+  themeFont(file: string): Promise<Uint8Array>;
+  openTheme(name: string): Promise<SavedTheme>;
+  /** `picture` holds the background's pixels, screen-sized RGBA. */
+  saveTheme(design: Design, picture: Uint8Array | null): Promise<SaveResult>;
 }

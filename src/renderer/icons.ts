@@ -22,6 +22,7 @@ const PATHS = {
   genres: '<path d="M4 4h7l9 9-7 7-9-9zM8.500 8.500h.01"/>',
   years: '<path d="M5 6h14v14H5zM5 10h14M9 3.500v4M15 3.500v4"/>',
   duplicates: '<path d="M9 9h11v11H9zM5 15H4V4h11v1"/>',
+  themes: '<path d="M12 3.500a8.500 8.500 0 1 0 0 17c1.500 0 2-1 1.500-2.200-.600-1.500.300-2.800 2-2.800h2c2 0 3-1.200 3-3 0-5-4-9-8.500-9zM7.500 12h.01M10 8h.01M14.500 8h.01"/>',
   playlist: '<path d="M4 6h11M4 11h11M4 16h6"/><circle cx="16" cy="17" r="2.500"/><path d="M18.500 17V9l2.500 1"/>',
   card: '<path d="M7 3h8l4 4v14H5V5a2 2 0 0 1 2-2zM9 6v3M12 6v3M15 8v1"/>',
 } as const;

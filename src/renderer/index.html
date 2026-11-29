@@ -27,6 +27,7 @@
     <button class="nav" data-page="genres" data-icon="genres">Genres</button>
     <button class="nav" data-page="years" data-icon="years">Years</button>
     <button class="nav" data-page="duplicates" data-icon="duplicates">Duplicates</button>
+    <button class="nav" data-page="themes" data-icon="themes">Themes</button>
 
     <div class="heading-row">
       <h2>Playlists</h2>
@@ -89,6 +90,73 @@
     </div>
     <div id="grid" hidden></div>
     <div id="dupes" hidden></div>
+    <div id="themes" hidden>
+      <div class="theme-stage">
+        <div class="theme-screens">
+          <button class="toggle" id="theme-playing" aria-pressed="true">Playing screen</button>
+          <button class="toggle" id="theme-menus" aria-pressed="false">Menus</button>
+          <span></span>
+          <button class="quiet" id="theme-undo" title="Ctrl+Z">Undo</button>
+        </div>
+        <div id="theme-view">
+          <canvas id="theme-canvas" width="320" height="240" aria-label="Preview of the player's screen"></canvas>
+          <div id="theme-boxes"></div>
+        </div>
+        <p id="theme-warning" role="status"></p>
+        <p class="theme-help">Drag a piece to move it, or drag its corner to resize it. Arrow keys nudge the chosen piece.</p>
+      </div>
+      <div class="theme-panel">
+        <label>Name <input id="theme-name" type="text" maxlength="24" autocomplete="off"></label>
+        <p id="theme-name-problem"></p>
+        <button class="primary" id="theme-save">Save to card</button>
+        <p id="theme-result" role="status"></p>
+
+        <h3>Start from</h3>
+        <select id="theme-layout" aria-label="Start from a layout"></select>
+        <select id="theme-open" aria-label="Open a theme made here"></select>
+
+        <h3>Colours</h3>
+        <div class="swatches">
+          <label><input type="color" id="color-background"> Background</label>
+          <label><input type="color" id="color-text"> Text</label>
+          <label><input type="color" id="color-accent"> Highlight</label>
+          <label><input type="color" id="color-muted"> Quiet text</label>
+        </div>
+
+        <h3>Background picture</h3>
+        <div class="theme-row">
+          <button id="theme-picture">Choose picture…</button>
+          <button class="quiet" id="theme-picture-remove">Remove</button>
+          <input id="theme-picture-file" type="file" accept="image/png,image/jpeg,image/bmp,image/webp,image/gif" hidden>
+        </div>
+        <label class="check"><input type="checkbox" id="theme-picture-menus"> Show it behind the menus too</label>
+
+        <h3>Fonts</h3>
+        <label>Large <select id="font-large"></select></label>
+        <label>Normal <select id="font-normal"></select></label>
+        <label>Small <select id="font-small"></select></label>
+        <label>Menus <select id="font-menu"></select></label>
+
+        <h3>Pieces</h3>
+        <div id="theme-parts"></div>
+        <fieldset id="theme-part" hidden>
+          <legend id="part-name"></legend>
+          <label>Across <input type="number" id="part-x" min="0" max="320"></label>
+          <label>Down <input type="number" id="part-y" min="0" max="240"></label>
+          <label>Width <input type="number" id="part-width" min="8" max="320"></label>
+          <label id="part-height-row">Height <input type="number" id="part-height" min="2" max="240"></label>
+          <label id="part-font-row">Font <select id="part-font">
+            <option value="large">Large</option><option value="normal">Normal</option><option value="small">Small</option>
+          </select></label>
+          <label>Colour <select id="part-color">
+            <option value="text">Text</option><option value="accent">Highlight</option><option value="muted">Quiet text</option>
+          </select></label>
+          <label id="part-align-row">Align <select id="part-align">
+            <option value="left">Left</option><option value="center">Centre</option><option value="right">Right</option>
+          </select></label>
+        </fieldset>
+      </div>
+    </div>
     <div id="scroller" tabindex="0" aria-label="Songs">
       <table>
         <colgroup id="cols"></colgroup>

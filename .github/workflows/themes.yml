@@ -1,0 +1,39 @@
+# Checks the themes the app writes with Rockbox's own checker, built from Rockbox 4.0
+# for the player the app is tested with.
+name: Themes
+on:
+  push:
+    branches: [main]
+    paths:
+      - src/shared/theme.ts
+      - scripts/check-themes.mjs
+      - .github/workflows/themes.yml
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  check:
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 26
+          cache: npm
+      - uses: actions/cache@v4
+        id: checker
+        with:
+          path: checkwps.erosqnative
+          key: checkwps-4.0-erosqnative-1
+      - name: Build Rockbox's theme checker
+        if: steps.checker.outputs.cache-hit != 'true'
+        run: |
+          git clone --depth 1 --branch v4.0-final https://github.com/Rockbox/rockbox.git "$RUNNER_TEMP/rockbox"
+          mkdir "$RUNNER_TEMP/rockbox/build-checkwps"
+          cd "$RUNNER_TEMP/rockbox/build-checkwps"
+          ../tools/configure --target=erosqnative --type=c
+          make -j4 2>&1 | tail -40
+          cp checkwps.erosqnative "$GITHUB_WORKSPACE/"
+      - run: npm ci
+      - run: npm run build
+      - run: node scripts/check-themes.mjs ./checkwps.erosqnative "$RUNNER_TEMP/themes"
