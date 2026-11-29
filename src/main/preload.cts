@@ -18,6 +18,12 @@ const api: CardApi = {
     ipcRenderer.on('card:duplicate-progress', (_event, done: number, total: number) => listener(done, total));
   },
   removeDuplicates: (choices) => ipcRenderer.invoke('card:remove-duplicates', choices),
+  chooseZips: () => ipcRenderer.invoke('card:choose-zips'),
+  runImport: () => ipcRenderer.invoke('card:import'),
+  chooseMusicFolder: () => ipcRenderer.invoke('card:choose-music'),
+  onImportProgress: (listener) => {
+    ipcRenderer.on('card:import-progress', (_event, done: number, total: number) => listener(done, total));
+  },
 };
 
 contextBridge.exposeInMainWorld('card', api);

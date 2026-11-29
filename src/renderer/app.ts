@@ -6,6 +6,7 @@ import {
 import type { CardApi, CardState, Library, Track } from '../shared/types.js';
 import { askName, choose } from './ask.js';
 import { Duplicates } from './duplicates.js';
+import { Importer } from './importer.js';
 import { showMenu, type MenuItem } from './menu.js';
 import { Player, showArt } from './player.js';
 
@@ -45,9 +46,9 @@ let tracks = new Map<string, Track>();
 let view: string | null = null;
 let browse: Browse | null = null;
 /** Which of the three ways into the library is showing. */
-let section: 'songs' | 'albums' | 'artists' | 'duplicates' = 'songs';
+let section: 'songs' | 'albums' | 'artists' | 'duplicates' | 'import' = 'songs';
 /** Where each grid was scrolled to, so that coming back lands in the same place. */
-const gridScroll = { songs: 0, albums: 0, artists: 0, duplicates: 0 };
+const gridScroll = { songs: 0, albums: 0, artists: 0, duplicates: 0, import: 0 };
 let repeatsOnly = false;
 let sort: { key: SortKey; direction: 1 | -1 } | null = null;
 let shown: Row[] = [];
@@ -98,6 +99,18 @@ function edit(draft: Draft): void {
 const showingGrid = () => !view && !browse && (section === 'albums' || section === 'artists');
 const showingDuplicates = () => !view && !browse && section === 'duplicates';
 
+const showingImport = () => !view && !browse && section === 'import';
+
+const importer = new Importer({
+  changed: () => {
+    if (!showingImport()) return;
+    renderHeader();
+    importer.render();
+  },
+  // New songs may be copies of old ones.
+  imported: () => duplicates.forget(),
+});
+
 const duplicates = new Duplicates({
   library: () => library,
   play: (track) => player.play([track], 0),
@@ -116,7 +129,7 @@ const duplicates = new Duplicates({
     const result = await window.card.removeDuplicates(choices);
     if (result.kind === 'cancelled') return;
     notice = result.kind === 'failed' ? `Not removed: ${result.message}`
-      : result.backup ? `Removed. The old playlists are in ${result.backup}` : 'Removed.';
+      : result.backup ? `Removed. Playlist backup: ${result.backup}` : 'Removed.';
     duplicates.forget();
     render();
     void duplicates.check(() => window.card.findDuplicates());
@@ -225,10 +238,20 @@ function renderRows(): void {
   const words = search.value.toLowerCase().split(/\s+/).filter(Boolean);
   const grid = showingGrid();
   const dupes = showingDuplicates();
+  const imports = showingImport();
   byId('grid').hidden = !grid || !library;
   byId('dupes').hidden = !dupes || !library;
-  byId('scroller').hidden = grid || dupes || !library;
-  search.hidden = dupes;
+  byId('import').hidden = !imports || !library;
+  byId('scroller').hidden = grid || dupes || imports || !library;
+  search.hidden = dupes || imports;
+  if (imports) {
+    shown = [];
+    rowsElement.replaceChildren();
+    byId('grid').replaceChildren();
+    importer.render();
+    renderTools();
+    return;
+  }
   if (dupes) {
     shown = [];
     rowsElement.replaceChildren();
@@ -302,10 +325,14 @@ function markPlaying(): void {
 function renderHeader(): void {
   const playlist = openPlaylist();
   const grid = showingGrid();
-  const sectionName = { songs: 'Library', albums: 'Albums', artists: 'Artists', duplicates: 'Duplicates' }[section];
+  const sectionName = { songs: 'Library', albums: 'Albums', artists: 'Artists', duplicates: 'Duplicates', import: 'Import' }[section];
   byId('heading').textContent = playlist ? playlist.name : browse ? browse.label : sectionName;
   search.placeholder = !grid ? 'Search title, artist, album'
     : section === 'albums' ? 'Search album or artist' : 'Search artist';
+  if (library && showingImport()) {
+    byId('summary').textContent = importer.summary();
+    return;
+  }
   if (library && showingDuplicates()) {
     byId('summary').textContent = duplicates.summary();
     return;
@@ -340,7 +367,7 @@ function renderTools(): void {
   const playlist = openPlaylist();
   const editable = !!playlist && !playlist.original?.readOnly;
   const count = selectedRows().length;
-  byId('tools').hidden = !library || showingGrid() || showingDuplicates();
+  byId('tools').hidden = !library || showingGrid() || showingDuplicates() || showingImport();
 
   const option = (value: string, text: string) => new Option(text, value);
   addTo.replaceChildren(
@@ -381,7 +408,7 @@ function renderPending(): void {
 
 function renderSidebar(): void {
   const current = view ? null : browse ? (browse.kind === 'album' ? 'albums' : 'artists') : section;
-  for (const [id, name] of [['nav-library', 'songs'], ['nav-albums', 'albums'], ['nav-artists', 'artists'], ['nav-duplicates', 'duplicates']] as const) {
+  for (const [id, name] of [['nav-library', 'songs'], ['nav-albums', 'albums'], ['nav-artists', 'artists'], ['nav-duplicates', 'duplicates'], ['nav-import', 'import']] as const) {
     byId(id).classList.toggle('active', current === name);
   }
   byId('new-playlist').hidden = !library;
@@ -437,7 +464,10 @@ function showState(state: CardState): void {
       notice = '';
       draftRoot = state.library.root;
     }
-    if (library?.root !== state.library.root) duplicates.forget();
+    if (library?.root !== state.library.root) {
+      duplicates.forget();
+      importer.forget();
+    }
     library = state.library;
     tracks = new Map(library.tracks.map((t) => [t.path, t]));
     message.textContent = '';
@@ -445,6 +475,7 @@ function showState(state: CardState): void {
     library = null;
     tracks = new Map();
     duplicates.forget();
+    importer.forget();
     player.stop();
     message.textContent =
       state.kind === 'loading' ? `Reading ${state.root} … ${state.done} of ${state.total || '?'} songs`
@@ -510,7 +541,7 @@ async function save(): Promise<void> {
   saving = false;
   if (result.kind === 'saved') {
     discardAll();
-    notice = result.backup ? `Saved. The old versions are in ${result.backup}` : 'Saved.';
+    notice = result.backup ? `Saved. Backup: ${result.backup}` : 'Saved.';
     // A renamed or new playlist now has a new file name.
     view = playlists().find((d) => d.name === openName)?.id ?? null;
   } else if (result.kind === 'failed') {
@@ -522,6 +553,10 @@ async function save(): Promise<void> {
 byId('nav-library').addEventListener('click', () => open(null, null, 'songs'));
 byId('nav-albums').addEventListener('click', () => open(null, null, 'albums'));
 byId('nav-artists').addEventListener('click', () => open(null, null, 'artists'));
+byId('nav-import').addEventListener('click', () => {
+  notice = '';
+  open(null, null, 'import');
+});
 byId('nav-duplicates').addEventListener('click', () => {
   notice = '';
   open(null, null, 'duplicates');
@@ -553,7 +588,7 @@ byId('rename').addEventListener('click', async () => {
 byId('delete').addEventListener('click', async () => {
   const draft = openPlaylist();
   if (!draft) return;
-  const text = `Delete the playlist "${draft.name}"?\nThe songs stay on the card. Nothing happens until you press Save.`;
+  const text = `Delete the playlist "${draft.name}"?\nThe songs stay on the card.`;
   if ((await choose(text, ['Delete', 'Cancel'])) === 0) edit({ ...draft, deleted: true });
 });
 addTo.addEventListener('change', () => {
@@ -672,7 +707,8 @@ rowsElement.addEventListener('contextmenu', (event) => {
 
 document.addEventListener('keydown', (event) => {
   if ((event.target as Element).closest('input, select, dialog')) return;
-  if (event.key === 'Delete') removeSelected();
+  // Mac keyboards send Backspace for their delete key.
+  if (event.key === 'Delete' || event.key === 'Backspace') removeSelected();
   if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'a') {
     event.preventDefault();
     selected = new Set(shown.map((r) => r.key));
@@ -753,5 +789,6 @@ byId('playlists').addEventListener('drop', (event) => {
 });
 
 window.card.onState(showState);
+window.card.onImportProgress((done, total) => importer.progress(done, total));
 window.card.onDuplicateProgress((done, total) => duplicates.progress(done, total));
 showState(await window.card.getState());

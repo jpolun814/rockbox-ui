@@ -175,7 +175,7 @@ export class Duplicates {
     const blocked = this.host.blocked();
     button.disabled = !files.length || !!blocked;
     button.onclick = () => void this.host.remove(this.choices());
-    const note = blocked ?? `Frees ${megabytes(files.reduce((sum, f) => sum + f.size, 0))} on the card. Your Music folder is not touched.`;
+    const note = blocked ?? `Frees ${megabytes(files.reduce((sum, f) => sum + f.size, 0))} on the card.`;
     bar.append(button, element('span', note));
 
     const sections = this.groups.map((group, index) => {

@@ -73,10 +73,37 @@ export interface DuplicateChoice {
   remove: DuplicateCopy[];
 }
 
+/** What importing would do with a file in one place. "skip" is never copied there. */
+export type ImportStatus = 'add' | 'have' | 'differs' | 'skip';
+
+export interface ImportFile {
+  zip: string;
+  /** Where it goes, from the top of the card or the Music folder. */
+  path: string;
+  size: number;
+  card: ImportStatus;
+  music: ImportStatus;
+}
+
+export interface ImportPlan {
+  root: string;
+  music: string;
+  files: ImportFile[];
+  cardBytes: number;
+  cardFree: number;
+  problems: string[];
+  /** False while importing to this card is switched off. */
+  allowed: boolean;
+}
+
+export type ImportOutcome = { kind: 'done' | 'failed'; message: string } | { kind: 'cancelled' };
+
 export interface Library {
   root: string;
   tracks: Track[];
   playlists: Playlist[];
+  /** Where the player keeps playlists, from the card's root. */
+  playlistFolder: string;
   /** False while saving to this card is switched off. */
   canSave: boolean;
   /** False while removing songs from this card is switched off. */
@@ -100,4 +127,10 @@ export interface CardApi {
   findDuplicates(): Promise<DuplicateScan>;
   onDuplicateProgress(listener: (done: number, total: number) => void): void;
   removeDuplicates(choices: DuplicateChoice[]): Promise<SaveResult>;
+  /** Asks for zip files and says what importing them would do. */
+  chooseZips(): Promise<ImportPlan | null>;
+  runImport(): Promise<ImportOutcome>;
+  /** Picks another Music folder; resolves with the new preview, if the choice changed. */
+  chooseMusicFolder(): Promise<ImportPlan | null>;
+  onImportProgress(listener: (done: number, total: number) => void): void;
 }

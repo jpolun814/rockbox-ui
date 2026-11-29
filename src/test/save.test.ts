@@ -29,7 +29,7 @@ afterEach(() => rm(temp, { recursive: true, force: true }));
 
 const known = knownPaths(['A/one.flac', 'A/two.flac']);
 const draft = async (name: string): Promise<Draft> =>
-  draftOf((await readPlaylists(temp, known)).find((p) => p.name === name)!);
+  draftOf((await readPlaylists(temp, 'Playlists', known)).find((p) => p.name === name)!);
 const text = (file: string) => readFile(join(folder, file), 'utf8');
 const listing = async () => (await readdir(folder)).sort();
 

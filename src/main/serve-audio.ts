@@ -1,13 +1,13 @@
 /** Streams one audio file to the player, including the part-file requests that seeking needs. */
 import { createReadStream } from 'node:fs';
 import { stat } from 'node:fs/promises';
-import { extname } from 'node:path';
 import { Readable } from 'node:stream';
+import { contentType } from '../shared/formats.js';
 
 export async function serveAudio(file: string, range: string | null): Promise<Response> {
   const { size } = await stat(file);
   const headers = new Headers({
-    'Content-Type': extname(file).toLowerCase() === '.mp3' ? 'audio/mpeg' : 'audio/flac',
+    'Content-Type': contentType(file),
     'Accept-Ranges': 'bytes',
     'Access-Control-Allow-Origin': '*',
   });

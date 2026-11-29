@@ -5,8 +5,9 @@
  */
 import { readdir, readFile, rm, stat } from 'node:fs/promises';
 import { extname, join, posix } from 'node:path';
+import { isAudio } from '../shared/formats.js';
 import type { DuplicateChoice, PlaylistChange } from '../shared/types.js';
-import { PLAYLIST_FOLDER } from './library.js';
+import { playlistFolder } from './rockbox.js';
 import { cardPath, parsePlaylist, pathKey } from './playlist.js';
 import { PRACTICE_MARKER, savePlaylists } from './save.js';
 
@@ -46,7 +47,7 @@ export async function planRemoval(root: string, choices: readonly DuplicateChoic
   const files: string[] = [];
   for (const { keep, remove } of choices) {
     for (const copy of [keep, ...remove]) {
-      if (cardPath(`/${copy.path}`, '') !== copy.path || !/\.(flac|mp3)$/i.test(copy.path)) {
+      if (cardPath(`/${copy.path}`, '') !== copy.path || !isAudio(copy.path)) {
         throw new Error(`"${copy.path}" is not a song on the card.`);
       }
       const now = await stat(join(root, copy.path)).catch(() => null);
@@ -64,6 +65,7 @@ export async function planRemoval(root: string, choices: readonly DuplicateChoic
     }
   }
 
+  const catalog = await playlistFolder(root);
   const changes: PlaylistChange[] = [];
   const summary: string[] = [];
   for (const file of await playlistFiles(root)) {
@@ -75,7 +77,7 @@ export async function planRemoval(root: string, choices: readonly DuplicateChoic
     });
     const affected = new Set(lines.flatMap((l) => (l.key && replacement.has(l.key) ? [pathKey(replacement.get(l.key)!)] : [])));
     if (!affected.size) continue;
-    if (folder !== PLAYLIST_FOLDER || text.includes(String.fromCharCode(0xfffd))) {
+    if (folder.toLowerCase() !== catalog.toLowerCase() || text.includes(String.fromCharCode(0xfffd))) {
       throw new Error(`The playlist "${file}" uses one of these songs and cannot be updated safely.`);
     }
     let moved = 0;
@@ -113,10 +115,10 @@ export async function removeDuplicates(
   plan: RemovalPlan,
   backupFolder: string,
 ): Promise<string | null> {
-  if (!(await canRemove(root))) throw new Error('Removing songs from this card is switched off for now.');
+  if (!(await canRemove(root))) throw new Error('Removing songs from this card is switched off.');
   // Playlists first: if anything stops this, no song has been deleted yet.
   const backup = plan.changes.length
-    ? await savePlaylists(join(root, PLAYLIST_FOLDER), plan.changes, backupFolder)
+    ? await savePlaylists(join(root, await playlistFolder(root)), plan.changes, backupFolder)
     : null;
   for (const file of plan.files) await rm(join(root, file));
   return backup;

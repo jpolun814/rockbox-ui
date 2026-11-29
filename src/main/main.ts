@@ -1,15 +1,18 @@
 import { app, BrowserWindow, dialog, ipcMain, Menu, protocol } from 'electron';
 import { stat } from 'node:fs/promises';
-import { join } from 'node:path';
+import { isAbsolute, join, relative } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { findDuplicates } from '../core/duplicates.js';
 import { findCard, isCard } from '../core/find-card.js';
-import { knownPaths, PLAYLIST_FOLDER, readLibrary, readPlaylists } from '../core/library.js';
+import { musicFolderFor, planImport, runImport } from '../core/import.js';
+import { knownPaths, readLibrary, readPlaylists, readTrack } from '../core/library.js';
 import { canRemove, planRemoval, removeDuplicates } from '../core/remove.js';
 import { canSave, savePlaylists } from '../core/save.js';
-import type { CardState, DuplicateChoice, PlaylistChange, SaveResult } from '../shared/types.js';
+import type { CardState, DuplicateChoice, ImportOutcome, ImportPlan, PlaylistChange, SaveResult } from '../shared/types.js';
 import { coverFor, forgetCovers } from './art.js';
 import { serveAudio } from './serve-audio.js';
+import { musicFolder, saveSettings } from './settings.js';
+import { isAudio } from '../shared/formats.js';
 
 const here = fileURLToPath(new URL('.', import.meta.url));
 // Lets tests (and anyone without the player handy) point the app at a folder.
@@ -26,6 +29,9 @@ let state: CardState = { kind: 'none' };
 let chosenRoot: string | null = forcedRoot;
 let loading = false;
 let unsaved = false;
+/** The zips last chosen, so that the page never names files to be read. */
+let zips: string[] = [];
+let importing = false;
 
 function publish(next: CardState): void {
   state = next;
@@ -74,11 +80,11 @@ async function save(changes: PlaylistChange[], summary: string[]): Promise<SaveR
   if (state.kind !== 'ready') return { kind: 'failed', message: 'The card is not connected.' };
   const { library } = state;
   if (!(await canSave(library.root))) {
-    return { kind: 'failed', message: 'Saving to this card is switched off for now.' };
+    return { kind: 'failed', message: 'Saving to this card is switched off.' };
   }
   const answer = await dialog.showMessageBox(window!, {
     message: `Save these changes to ${library.root}?`,
-    detail: `${summary.join('\n')}\n\nThe playlists being changed are backed up first.`,
+    detail: summary.join('\n'),
     buttons: ['Save', 'Cancel'],
     defaultId: 0,
     cancelId: 1,
@@ -88,7 +94,7 @@ async function save(changes: PlaylistChange[], summary: string[]): Promise<SaveR
   let result: SaveResult;
   try {
     const backup = await savePlaylists(
-      join(library.root, PLAYLIST_FOLDER),
+      join(library.root, library.playlistFolder),
       changes,
       join(app.getPath('userData'), 'playlist-backups', stamp),
     );
@@ -99,7 +105,7 @@ async function save(changes: PlaylistChange[], summary: string[]): Promise<SaveR
   // Show what is really on the card now, without rereading every song.
   try {
     const known = knownPaths(library.tracks.map((t) => t.path));
-    publish({ kind: 'ready', library: { ...library, playlists: await readPlaylists(library.root, known) } });
+    publish({ kind: 'ready', library: { ...library, playlists: await readPlaylists(library.root, library.playlistFolder, known) } });
   } catch {
     publish({ kind: 'none' });
   }
@@ -112,7 +118,7 @@ async function remove(choices: DuplicateChoice[]): Promise<SaveResult> {
   const { library } = state;
   const { root } = library;
   if (!(await canRemove(root))) {
-    return { kind: 'failed', message: 'Removing songs from this card is switched off for now.' };
+    return { kind: 'failed', message: 'Removing songs from this card is switched off.' };
   }
   let result: SaveResult;
   let planned: string[] = [];
@@ -126,7 +132,7 @@ async function remove(choices: DuplicateChoice[]): Promise<SaveResult> {
       detail: [
         shown.join('\n'),
         plan.summary.length ? `Playlists:\n${plan.summary.join('\n')}` : 'No playlist needs changing.',
-        'A copy of each of these songs stays on the card, and your Music folder is not touched. The deleted files do not go to the Recycle Bin. The player may lose its place if it was resuming one of them.',
+        'One copy of each song is kept. Deleted files cannot be recovered.',
       ].join('\n\n'),
       buttons: ['Delete', 'Cancel'],
       defaultId: 1,
@@ -152,7 +158,7 @@ async function remove(choices: DuplicateChoice[]): Promise<SaveResult> {
       if (!(await stat(join(root, path)).then(() => true, () => false))) gone.add(path);
     }
     const tracks = library.tracks.filter((t) => !gone.has(t.path));
-    const playlists = await readPlaylists(root, knownPaths(tracks.map((t) => t.path)));
+    const playlists = await readPlaylists(root, library.playlistFolder, knownPaths(tracks.map((t) => t.path)));
     publish({ kind: 'ready', library: { ...library, tracks, playlists } });
   } catch {
     publish({ kind: 'none' });
@@ -160,7 +166,88 @@ async function remove(choices: DuplicateChoice[]): Promise<SaveResult> {
   return result;
 }
 
+async function planFor(root: string): Promise<ImportPlan> {
+  return planImport(zips, root, await musicFolderFor(root, await musicFolder()));
+}
+
+async function chooseZips(): Promise<ImportPlan | null> {
+  if (state.kind !== 'ready') throw new Error('The card is not connected.');
+  const { root } = state.library;
+  // A practice card has its own downloads folder, holding a made-up album.
+  const music = await musicFolder();
+  const practice = (await musicFolderFor(root, music)) !== music;
+  const result = await dialog.showOpenDialog(window!, {
+    title: 'Choose the zip files to import',
+    defaultPath: practice ? `${root.replace(/[\\/]+$/, '')}-downloads` : app.getPath('downloads'),
+    filters: [{ name: 'Zip files', extensions: ['zip'] }],
+    properties: ['openFile', 'multiSelections'],
+  });
+  if (result.canceled || !result.filePaths.length) return null;
+  zips = result.filePaths;
+  return planFor(root);
+}
+
+async function chooseMusicFolder(): Promise<ImportPlan | null> {
+  if (state.kind !== 'ready' || importing) return null;
+  const { root } = state.library;
+  const result = await dialog.showOpenDialog(window!, {
+    title: 'Choose your Music folder',
+    defaultPath: await musicFolder(),
+    properties: ['openDirectory', 'createDirectory'],
+  });
+  const folder = result.filePaths[0];
+  if (result.canceled || !folder) return null;
+  const fromCard = relative(root, folder);
+  if (!fromCard.startsWith('..') && !isAbsolute(fromCard)) {
+    throw new Error('The Music folder cannot be on the card.');
+  }
+  await saveSettings({ musicFolder: folder });
+  return zips.length ? planFor(root) : null;
+}
+
+async function importZips(): Promise<ImportOutcome> {
+  if (state.kind !== 'ready' || importing) return { kind: 'failed', message: 'The card is not ready.' };
+  const { library } = state;
+  const { root } = library;
+  importing = true;
+  let outcome: ImportOutcome;
+  let arrived: ImportPlan['files'] = [];
+  try {
+    // Worked out afresh, in case anything changed since the preview.
+    const plan = await planFor(root);
+    const result = await runImport(plan, (done, total) => window?.webContents.send('card:import-progress', done, total));
+    outcome = {
+      kind: 'done',
+      message: `Done: ${result.cardSongs.length} songs added to the card, ${result.musicFiles} files added to ${plan.music}.`,
+    };
+  } catch (error) {
+    outcome = { kind: 'failed', message: `The import stopped: ${(error as Error).message}` };
+  } finally {
+    // Looked at again to see what is on the card now, even after a failure partway.
+    arrived = await planFor(root).then((p) => p.files, () => []);
+    importing = false;
+  }
+  // Take in whatever arrived, without rereading the whole card.
+  try {
+    const known = new Set(library.tracks.map((t) => t.path.toLowerCase()));
+    const tracks = [...library.tracks];
+    for (const file of arrived) {
+      if (file.card !== 'have' || !isAudio(file.path) || known.has(file.path.toLowerCase())) continue;
+      tracks.push(await readTrack(root, file.path));
+    }
+    const playlists = await readPlaylists(root, library.playlistFolder, knownPaths(tracks.map((t) => t.path)));
+    forgetCovers();
+    publish({ kind: 'ready', library: { ...library, tracks, playlists } });
+  } catch {
+    publish({ kind: 'none' });
+  }
+  return outcome;
+}
+
 function registerHandlers(): void {
+  ipcMain.handle('card:choose-zips', () => chooseZips());
+  ipcMain.handle('card:import', () => importZips());
+  ipcMain.handle('card:choose-music', () => chooseMusicFolder());
   ipcMain.handle('card:duplicates', () => {
     if (state.kind !== 'ready') throw new Error('The card is not connected.');
     const { root, tracks } = state.library;
@@ -233,6 +320,11 @@ function createWindow(): void {
   window.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
   window.on('page-title-updated', (event) => event.preventDefault());
   window.on('close', (event) => {
+    if (importing) {
+      dialog.showMessageBoxSync(window!, { message: 'Music is still being copied. Wait for the import to finish.' });
+      event.preventDefault();
+      return;
+    }
     if (!unsaved) return;
     const choice = dialog.showMessageBoxSync(window!, {
       message: 'Close without saving your playlist changes?',
@@ -256,7 +348,10 @@ if (!app.requestSingleInstanceLock()) {
   app.on('window-all-closed', () => app.quit());
   // Not awaited: Electron cannot become ready until this module has finished loading.
   void app.whenReady().then(() => {
-    Menu.setApplicationMenu(null);
+    // macOS expects its app menu, and takes copy, paste and quit shortcuts from the menu.
+    Menu.setApplicationMenu(process.platform === 'darwin'
+      ? Menu.buildFromTemplate([{ role: 'appMenu' }, { role: 'editMenu' }, { role: 'windowMenu' }])
+      : null);
     registerHandlers();
     createWindow();
     void watchCard();

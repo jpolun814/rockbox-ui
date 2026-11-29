@@ -10,15 +10,61 @@
     "start": "npm run build && electron .",
     "test": "npm run build && node --test \"dist/test/*.test.js\"",
     "postinstall": "install-electron",
-    "practice": "npm run build && node scripts/practice-card.mjs"
+    "practice": "npm run build && node scripts/practice-card.mjs",
+    "dist": "npm run build && electron-builder --publish never"
   },
   "dependencies": {
-    "music-metadata": "^13.0.3"
+    "music-metadata": "^13.0.3",
+    "yauzl": "^3.4.0"
   },
   "devDependencies": {
     "@types/node": "^26.6.11",
+    "@types/yauzl": "^3.4.0",
+    "@types/yazl": "^3.3.1",
     "electron": "^45.5.0",
-    "playwright-core": "^1.65.1",
-    "typescript": "^7.0.2"
+    "electron-builder": "^26.18.0",
+    "typescript": "^7.0.2",
+    "yazl": "^3.3.1"
+  },
+  "build": {
+    "appId": "org.rockboxui.app",
+    "productName": "Rockbox UI",
+    "files": [
+      "dist/**/*",
+      "!dist/test",
+      "package.json"
+    ],
+    "directories": {
+      "output": "release",
+      "buildResources": "build"
+    },
+    "artifactName": "rockbox-ui-${version}-${os}-${arch}.${ext}",
+    "win": {
+      "target": "nsis"
+    },
+    "nsis": {
+      "oneClick": false,
+      "perMachine": false,
+      "allowToChangeInstallationDirectory": true
+    },
+    "mac": {
+      "target": [
+        {
+          "target": "dmg",
+          "arch": [
+            "x64",
+            "arm64"
+          ]
+        }
+      ],
+      "category": "public.app-category.music",
+      "identity": "-",
+      "hardenedRuntime": false
+    },
+    "linux": {
+      "target": "AppImage",
+      "category": "AudioVideo"
+    },
+    "publish": null
   }
 }

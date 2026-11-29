@@ -39,7 +39,13 @@ async function layout(file: string, size: number): Promise<Layout | null> {
       position = 10 + ((lead[6]! << 21) | (lead[7]! << 14) | (lead[8]! << 7) | lead[9]!);
     }
     if ((await read(position, 4)).toString('latin1') !== 'fLaC') {
-      if (!file.toLowerCase().endsWith('.mp3')) return null;
+      const name = file.toLowerCase();
+      if (name.endsWith('.flac')) return null;
+      // Other formats are matched only when the whole files are the same.
+      if (!name.endsWith('.mp3')) {
+        const shape = `${name.slice(name.lastIndexOf('.'))} ${size}`;
+        return { shape, sampleRate: 0, channels: 0, start: 0, end: size, decodable: false };
+      }
       // An MP3's old-style tag is its last 128 bytes.
       const tail = size >= 128 && (await read(size - 128, 3)).toString('latin1') === 'TAG';
       const end = tail ? size - 128 : size;
