@@ -1,4 +1,7 @@
-import { albumKey, albumsOf, artistsOf, isByArtist, type Group } from '../shared/browse.js';
+import {
+  albumKey, albumsOf, artistsOf, belongs, genresOf, sortAlbums, yearsOf,
+  type AlbumOrder, type Group, type GroupKind,
+} from '../shared/browse.js';
 import {
   addSongs, alreadyIn, describe, draftOf, isChanged, linePrefix, moveTo, nameProblem,
   removeAt, removeRepeats, repeatPositions, toChange, type Draft,
@@ -6,9 +9,13 @@ import {
 import { candidates, repairs, replaceAt } from '../shared/repair.js';
 import type { CardApi, CardState, Library, Track } from '../shared/types.js';
 import { askName, choose } from './ask.js';
+import { COLUMNS, title as titleColumn, type Column } from './columns.js';
 import { Duplicates } from './duplicates.js';
-import { showMenu, type MenuItem } from './menu.js';
+import { drawIcons, icon } from './icons.js';
+import { showInfo } from './info.js';
+import { showMenu, showMenuUnder, type MenuItem } from './menu.js';
 import { Player, showArt } from './player.js';
+import { prefs, remember } from './prefs.js';
 
 declare global {
   interface Window { card: CardApi }
@@ -18,7 +25,6 @@ declare global {
 interface Row {
   /** Identifies the line for selection: the position in a playlist, or the song's path. */
   key: string;
-  number: number | null;
   track: Track | null;
   fallback: string;
   /** A second or later copy of a song already in the playlist. */
@@ -27,36 +33,43 @@ interface Row {
   repeated: boolean;
 }
 
-type SortKey = 'title' | 'artist' | 'album' | 'duration';
+type Section = 'songs' | 'recent' | 'albums' | 'artists' | 'genres' | 'years' | 'duplicates';
 
-/** One album or artist picked out of the library. */
-type Browse = { kind: 'album' | 'artist'; key: string; label: string };
+type Page =
+  | { name: Section }
+  /** One album, artist, genre or year. */
+  | { name: 'group'; kind: GroupKind; key: string; label: string }
+  | { name: 'playlist'; id: string };
 
+const SECTIONS: Record<Section, string> = {
+  songs: 'Songs', recent: 'Recently added', albums: 'Albums', artists: 'Artists',
+  genres: 'Genres', years: 'Years', duplicates: 'Duplicates',
+};
+const GRIDS: Partial<Record<Section, GroupKind>> = { albums: 'album', artists: 'artist', genres: 'genre', years: 'year' };
 const SONGS = 'application/x-rockbox-songs';
 
 const byId = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
 const rowsElement = byId('rows');
+const scroller = byId('scroller');
 const search = byId<HTMLInputElement>('search');
-const addTo = byId<HTMLSelectElement>('add-to');
+
+drawIcons();
 const player = new Player(() => markPlaying());
 
 let library: Library | null = null;
 let tracks = new Map<string, Track>();
-/** Id of the open playlist, or null for the whole library. */
-let view: string | null = null;
-let browse: Browse | null = null;
-/** Which of the three ways into the library is showing. */
-let section: 'songs' | 'albums' | 'artists' | 'duplicates' = 'songs';
-/** Where each grid was scrolled to, so that coming back lands in the same place. */
-const gridScroll = { songs: 0, albums: 0, artists: 0, duplicates: 0 };
+let page: Page = { name: prefs.page in SECTIONS && prefs.page !== 'duplicates' ? (prefs.page as Section) : 'songs' };
+/** Pages to go back to, with where each was scrolled. */
+let trail: { page: Page; scroll: number }[] = [];
 let repeatsOnly = false;
-/** Library only: just the songs that no playlist holds. */
+/** Songs page only: just the songs that no playlist holds. */
 let looseOnly = false;
-let sort: { key: SortKey; direction: 1 | -1 } | null = null;
+let sort: { column: Column; direction: 1 | -1 } | null = null;
 let shown: Row[] = [];
 let selected = new Set<string>();
-/** Where a shift-click selection starts, as a position on screen. */
+/** Where a shift-click selection starts, and where the arrow keys are, as positions on screen. */
 let anchor = 0;
+let cursor = 0;
 
 // Edits live here until saved. Each change replaces the map, so undo is a stack of maps.
 let drafts: ReadonlyMap<string, Draft> = new Map();
@@ -67,15 +80,22 @@ let newCount = 0;
 let notice = '';
 let saving = false;
 
-const clock = (seconds: number | null) =>
-  seconds === null ? '' : `${Math.floor(seconds / 60)}:${String(Math.floor(seconds % 60)).padStart(2, '0')}`;
-
-const songs = (n: number) => `${n} ${n === 1 ? 'song' : 'songs'}`;
+const number = new Intl.NumberFormat();
+const several = (n: number, word: string) => `${number.format(n)} ${n === 1 ? word : `${word}s`}`;
+const songs = (n: number) => several(n, 'song');
 
 const compare = new Intl.Collator(undefined, { numeric: true, sensitivity: 'base' }).compare;
 const albumOrder = (a: Track, b: Track) =>
-  compare(a.artist, b.artist) || compare(a.album, b.album) ||
+  compare(a.albumArtist, b.albumArtist) || compare(a.album, b.album) ||
   (a.discNo ?? 0) - (b.discNo ?? 0) || (a.trackNo ?? 0) - (b.trackNo ?? 0) || compare(a.title, b.title);
+
+function totalTime(list: readonly Track[]): string {
+  const minutes = Math.round(list.reduce((sum, t) => sum + (t.duration ?? 0), 0) / 60);
+  if (minutes < 60) return `${minutes} min`;
+  const hours = Math.floor(minutes / 60);
+  if (hours < 48) return `${hours} hr ${minutes % 60} min`;
+  return `${Math.floor(hours / 24)} days ${hours % 24} hr`;
+}
 
 /** Every playlist as it would be after saving, deleted ones left out. */
 function playlists(): Draft[] {
@@ -84,9 +104,13 @@ function playlists(): Draft[] {
   return [...saved, ...added].filter((d) => !d.deleted).sort((a, b) => compare(a.name, b.name));
 }
 
-const openPlaylist = (): Draft | undefined => playlists().find((d) => d.id === view);
+function openPlaylist(): Draft | undefined {
+  const current = page;
+  return current.name === 'playlist' ? playlists().find((d) => d.id === current.id) : undefined;
+}
 
 const changes = () => [...drafts.values()].filter(isChanged);
+const writable = (draft: Draft) => !draft.original?.readOnly;
 
 function edit(draft: Draft): void {
   const next = new Map(drafts);
@@ -98,14 +122,29 @@ function edit(draft: Draft): void {
   render();
 }
 
-const showingGrid = () => !view && !browse && (section === 'albums' || section === 'artists');
-const showingDuplicates = () => !view && !browse && section === 'duplicates';
+function undo(): void {
+  const previous = history.pop();
+  if (!previous) return;
+  drafts = previous;
+  selected = new Set();
+  notice = '';
+  render();
+}
+
+function forgetEdits(): void {
+  drafts = new Map();
+  history = [];
+  selected = new Set();
+}
+
+const gridKind = (): GroupKind | undefined => (page.name in GRIDS ? GRIDS[page.name as Section] : undefined);
+const onDuplicates = () => page.name === 'duplicates';
 
 const duplicates = new Duplicates({
   library: () => library,
   play: (track) => player.play([track], 0),
   changed: () => {
-    if (!showingDuplicates()) return;
+    if (!onDuplicates()) return;
     renderHeader();
     duplicates.render();
   },
@@ -126,156 +165,204 @@ const duplicates = new Duplicates({
   },
 });
 
-function groups(): Group[] {
-  if (!library) return [];
-  return section === 'albums' ? albumsOf(library.tracks) : artistsOf(library.tracks);
+/* ---------- Songs of the page ---------- */
+
+function groups(kind: GroupKind): Group[] {
+  const all = library?.tracks ?? [];
+  if (kind === 'album') return sortAlbums(albumsOf(all), prefs.albumOrder);
+  return kind === 'artist' ? artistsOf(all) : kind === 'genre' ? genresOf(all) : yearsOf(all);
 }
 
-function tile(group: Group): HTMLButtonElement {
-  const button = document.createElement('button');
-  button.type = 'button';
-  button.className = section === 'artists' ? 'tile artist' : 'tile';
-  button.title = `${group.name}\n${group.detail}`;
-  const image = document.createElement('img');
-  image.className = 'cover';
-  image.alt = '';
-  image.draggable = false;
-  image.loading = 'lazy';
-  showArt(image, group.path);
-  const name = document.createElement('span');
-  name.textContent = group.name;
-  const detail = document.createElement('small');
-  detail.textContent = group.detail;
-  button.append(image, name, detail);
-  const kind = section === 'albums' ? 'album' : 'artist';
-  button.addEventListener('click', () => open(null, { kind, key: group.key, label: group.name }));
-  button.addEventListener('contextmenu', (event) => {
-    event.preventDefault();
-    showMenu(groupMenu({ kind, key: group.key, label: group.name }), event.clientX, event.clientY);
-  });
-  return button;
-}
-
-/** An album's or artist's songs, in album order. */
-const songsOf = (within: Browse): Track[] =>
-  (library?.tracks ?? [])
-    .filter((t) => (within.kind === 'album' ? albumKey(t) === within.key : isByArtist(t, within.key)))
-    .sort(albumOrder);
-
-function addItems(paths: string[]): MenuItem[] {
-  return [
-    { heading: paths.length > 1 ? `Add ${songs(paths.length)} to` : 'Add to' },
-    ...playlists()
-      .filter((d) => d.id !== view && !d.original?.readOnly)
-      .map((d) => ({ label: d.name, run: () => void addToPlaylist(d.id, paths) })),
-    { label: 'New playlist…', run: () => void newPlaylist(paths) },
-  ];
-}
-
-function groupMenu(within: Browse): MenuItem[] {
-  const all = songsOf(within);
-  return [
-    { label: 'Play', run: () => player.play(all, 0) },
-    'line',
-    ...addItems(all.map((t) => t.path)),
-  ];
-}
-
-function renderGrid(words: string[]): void {
-  const matching = groups().filter((g) => {
-    // An artist's "2 albums" is not something to search for.
-    const text = section === 'albums' ? `${g.name} ${g.detail}` : g.name;
-    return words.every((word) => text.toLowerCase().includes(word));
-  });
-  byId('grid').replaceChildren(...matching.map(tile));
-}
+/** The songs of one album, artist, genre or year, in album order. */
+const songsOf = (kind: GroupKind, key: string): Track[] =>
+  (library?.tracks ?? []).filter((t) => belongs(t, kind, key)).sort(albumOrder);
 
 function viewRows(): Row[] {
   if (!library) return [];
   const playlist = openPlaylist();
-  if (!playlist) {
-    // An album reads in track order, an artist album by album, the library by title.
-    let wanted = browse
-      ? songsOf(browse)
-      : [...library.tracks].sort((a, b) => compare(a.title, b.title) || albumOrder(a, b));
-    if (looseOnly && !browse) {
-      const held = new Set(playlists().flatMap((d) => d.entries.map((e) => e.path)));
-      wanted = wanted.filter((t) => !held.has(t.path));
-    }
-    return wanted.map((track) => ({
-      key: track.path, number: null, track, fallback: track.path, repeat: false, repeated: false,
+  if (playlist) {
+    const repeats = repeatPositions(playlist.entries);
+    const repeatedSongs = new Set([...repeats].map((i) => playlist.entries[i]!.path ?? playlist.entries[i]!.raw));
+    return playlist.entries.map((entry, index) => ({
+      key: String(index),
+      track: (entry.path && tracks.get(entry.path)) || null,
+      fallback: entry.raw,
+      repeat: repeats.has(index),
+      repeated: repeatedSongs.has(entry.path ?? entry.raw),
     }));
   }
-  const repeats = repeatPositions(playlist.entries);
-  const repeatedSongs = new Set([...repeats].map((i) => playlist.entries[i]!.path ?? playlist.entries[i]!.raw));
-  return playlist.entries.map((entry, index) => ({
-    key: String(index),
-    number: index + 1,
-    track: (entry.path && tracks.get(entry.path)) || null,
-    fallback: entry.raw,
-    repeat: repeats.has(index),
-    repeated: repeatedSongs.has(entry.path ?? entry.raw),
-  }));
+  let wanted: Track[] =
+    page.name === 'group' ? songsOf(page.kind, page.key)
+    : page.name === 'recent' ? [...library.tracks].sort((a, b) => b.added - a.added || albumOrder(a, b))
+    : [...library.tracks].sort((a, b) => compare(a.title, b.title) || albumOrder(a, b));
+  if (looseOnly && page.name === 'songs') {
+    const held = new Set(playlists().flatMap((d) => d.entries.map((e) => e.path)));
+    wanted = wanted.filter((t) => !held.has(t.path));
+  }
+  return wanted.map((track) => ({ key: track.path, track, fallback: track.path, repeat: false, repeated: false }));
 }
 
-function sortRows(rows: Row[]): Row[] {
-  if (!sort) return rows;
-  const { key, direction } = sort;
-  return [...rows].sort((a, b) => {
-    if (key === 'duration') return direction * ((a.track?.duration ?? 0) - (b.track?.duration ?? 0));
-    return direction * (compare(a.track?.[key] ?? '', b.track?.[key] ?? '') ||
-      (a.track && b.track ? albumOrder(a.track, b.track) : 0));
-  });
+/** The columns on screen. An album's own page has no need to name the album on every line. */
+function columns(): Column[] {
+  const chosen = new Set(prefs.columns);
+  if (page.name === 'recent') chosen.add('added');
+  if (page.name === 'group' && page.kind === 'album') chosen.delete('album');
+  if (page.name === 'group' && page.kind === 'year') chosen.delete('year');
+  return COLUMNS.filter((c) => chosen.has(c.id));
 }
+
+/** Every line of an album would show the same picture, which the heading already has. */
+const showCovers = () => !(page.name === 'group' && page.kind === 'album');
 
 /** Dragging to reorder only makes sense when the screen shows the saved order, all of it. */
 function canReorder(): boolean {
   const playlist = openPlaylist();
-  return !!playlist && !playlist.original?.readOnly && !repeatsOnly && !search.value.trim() && !sort;
+  return !!playlist && writable(playlist) && !repeatsOnly && !search.value.trim() && !sort;
 }
 
-function artCell(track: Track | null): HTMLTableCellElement {
-  const td = document.createElement('td');
-  td.className = 'art';
-  const image = document.createElement('img');
-  image.className = 'cover';
+/* ---------- Drawing ---------- */
+
+function element<K extends keyof HTMLElementTagNameMap>(tag: K, text = '', className = ''): HTMLElementTagNameMap[K] {
+  const made = document.createElement(tag);
+  made.textContent = text;
+  made.className = className;
+  return made;
+}
+
+function picture(path: string | null, large = false): HTMLImageElement {
+  const image = element('img', '', 'cover');
   image.alt = '';
   image.draggable = false;
   // Only covers scrolled into view are read from the card.
   image.loading = 'lazy';
-  showArt(image, track?.path ?? null);
-  td.append(image);
-  return td;
+  showArt(image, path, large);
+  return image;
 }
 
-function cell(text: string, className = ''): HTMLTableCellElement {
-  const td = document.createElement('td');
-  td.textContent = text;
-  td.title = text;
-  td.className = className;
-  return td;
+function renderHead(): void {
+  const list = columns();
+  const covers = showCovers();
+  const ids = [...(covers ? ['art'] : []), 'title', ...list.map((c) => c.id), 'more'];
+  byId('cols').replaceChildren(...ids.map((id) => element('col', '', id)));
+  const heading = (column: Column) => {
+    const th = element('th', column.label, column.id);
+    th.tabIndex = 0;
+    if (sort?.column === column) th.setAttribute('aria-sort', sort.direction === 1 ? 'ascending' : 'descending');
+    // Up, then down, then back to the list's own order.
+    const press = () => {
+      sort = sort?.column !== column ? { column, direction: 1 } : sort.direction === 1 ? { column, direction: -1 } : null;
+      renderRows();
+    };
+    th.onclick = press;
+    th.onkeydown = (event) => {
+      if (event.key !== 'Enter' && event.key !== ' ') return;
+      event.preventDefault();
+      event.stopPropagation();
+      press();
+    };
+    return th;
+  };
+  const blank = (id: string, label: string) => {
+    const th = element('th', '', id);
+    th.setAttribute('aria-label', label);
+    return th;
+  };
+  byId('head').replaceChildren(
+    ...(covers ? [blank('art', 'Cover')] : []),
+    heading(titleColumn),
+    ...list.map(heading),
+    blank('more', 'Options'),
+  );
+}
+
+function rowElement(row: Row, index: number, list: Column[], covers: boolean): HTMLTableRowElement {
+  const tr = element('tr');
+  tr.dataset.index = String(index);
+  tr.draggable = true;
+  if (covers) {
+    const td = element('td', '', 'art');
+    td.append(picture(row.track?.path ?? null));
+    tr.append(td);
+  }
+  const cell = (text: string, className: string) => {
+    const td = element('td', text, className);
+    td.title = text;
+    return td;
+  };
+  const name = cell(row.track?.title ?? row.fallback, 'title');
+  for (const note of [row.repeat && 'repeat', !row.track && 'missing']) {
+    if (note) name.prepend(element('span', note, 'badge'));
+  }
+  tr.classList.toggle('missing', !row.track);
+  const more = element('td', '', 'more');
+  const button = element('button', '', 'icon-button');
+  button.innerHTML = icon('more');
+  button.title = 'More';
+  button.setAttribute('aria-label', `More for ${row.track?.title ?? row.fallback}`);
+  more.append(button);
+  tr.append(name, ...list.map((c) => cell(row.track ? c.text(row.track) : '', c.id)), more);
+  return tr;
+}
+
+/** What to say, and offer, when a list has nothing in it. */
+function showEmpty(): void {
+  const query = search.value.trim();
+  const state: { text: string; action?: string; run?: () => void } | null =
+    shown.length ? null
+    : query ? { text: `Nothing matches “${query}”.`, action: 'Clear search', run: () => { search.value = ''; renderRows(); } }
+    : page.name === 'playlist' ? {
+      text: 'This playlist is empty. Drag songs onto its name, or right-click a song to add it.',
+      action: 'Browse songs',
+      run: () => open({ name: 'songs' }),
+    }
+    : { text: looseOnly ? 'Every song is in a playlist.' : 'There are no songs here.' };
+  byId('empty').hidden = !state;
+  byId('empty-text').textContent = state?.text ?? '';
+  const action = byId<HTMLButtonElement>('empty-action');
+  action.hidden = !state?.action;
+  action.textContent = state?.action ?? '';
+  action.onclick = state?.run ?? null;
+}
+
+function renderGrid(kind: GroupKind, words: string[]): void {
+  const matching = groups(kind).filter((g) => {
+    // An artist's "2 albums" is not something to search for.
+    const text = kind === 'album' ? `${g.name} ${g.detail} ${g.year ?? ''}` : g.name;
+    return words.every((word) => text.toLowerCase().includes(word));
+  });
+  const pictured = kind === 'album' || kind === 'artist';
+  const tiles = matching.map((group) => {
+    const button = element('button', '', `tile ${pictured ? kind : 'plain'}`);
+    button.type = 'button';
+    button.title = `${group.name}\n${group.detail}`;
+    if (pictured) button.append(picture(group.path, true));
+    const detail = kind === 'album' && group.year ? `${group.detail}, ${group.year}` : group.detail;
+    button.append(element('span', group.name), element('small', detail));
+    button.addEventListener('click', () => open({ name: 'group', kind, key: group.key, label: group.name }));
+    button.addEventListener('contextmenu', (event) => {
+      event.preventDefault();
+      showMenu(listMenu(songsOf(kind, group.key)), event.clientX, event.clientY);
+    });
+    return button;
+  });
+  const none = search.value.trim() ? `Nothing matches “${search.value.trim()}”.` : `No song here has ${kind} information.`;
+  byId('grid').replaceChildren(...(tiles.length ? tiles : [element('p', none)]));
 }
 
 function renderRows(): void {
   const words = search.value.toLowerCase().split(/\s+/).filter(Boolean);
-  const grid = showingGrid();
-  const dupes = showingDuplicates();
-  byId('grid').hidden = !grid || !library;
-  byId('dupes').hidden = !dupes || !library;
-  byId('scroller').hidden = grid || dupes || !library;
-  search.hidden = dupes;
-  if (dupes) {
+  const kind = gridKind();
+  const table = !!library && !kind && !onDuplicates();
+  byId('grid').hidden = !library || !kind;
+  byId('dupes').hidden = !library || !onDuplicates();
+  scroller.hidden = !table;
+  search.hidden = !library || onDuplicates();
+  if (!table) {
     shown = [];
     rowsElement.replaceChildren();
     byId('grid').replaceChildren();
-    duplicates.render();
-    renderTools();
-    return;
-  }
-  if (grid) {
-    shown = [];
-    rowsElement.replaceChildren();
-    renderGrid(words);
+    if (library && kind) renderGrid(kind, words);
+    else if (library) duplicates.render();
     renderTools();
     return;
   }
@@ -285,44 +372,41 @@ function renderRows(): void {
   if (repeatsOnly) {
     rows = rows.filter((r) => r.repeated).sort((a, b) =>
       compare(a.track?.title ?? a.fallback, b.track?.title ?? b.fallback) ||
-      compare(a.track?.path ?? a.fallback, b.track?.path ?? b.fallback) || a.number! - b.number!);
+      compare(a.track?.path ?? a.fallback, b.track?.path ?? b.fallback) || Number(a.key) - Number(b.key));
   }
-  shown = sortRows(rows).filter((row) => {
-    const text = row.track ? `${row.track.title} ${row.track.artist} ${row.track.album}` : row.fallback;
+  if (sort) {
+    const { column, direction } = sort;
+    rows = [...rows].sort((a, b) =>
+      a.track && b.track ? direction * (column.order(a.track, b.track) || albumOrder(a.track, b.track))
+      : Number(!a.track) - Number(!b.track));
+  }
+  shown = rows.filter((row) => {
+    const t = row.track;
+    const text = t
+      ? `${t.title} ${t.artist} ${t.album} ${t.albumArtist} ${t.genres.join(' ')} ${t.composer} ${t.year ?? ''}`
+      : row.fallback;
     return words.every((word) => text.toLowerCase().includes(word));
   });
-  rowsElement.replaceChildren(...shown.map((row, index) => {
-    const tr = document.createElement('tr');
-    tr.dataset.index = String(index);
-    tr.draggable = true;
-    const title = cell(row.track?.title ?? row.fallback);
-    for (const note of [row.repeat && 'repeat', !row.track && 'missing']) {
-      if (!note) continue;
-      const badge = document.createElement('span');
-      badge.className = 'badge';
-      badge.textContent = note;
-      title.prepend(badge);
-    }
-    tr.classList.toggle('missing', !row.track);
-    tr.append(
-      artCell(row.track),
-      title,
-      cell(row.track?.artist ?? ''),
-      cell(row.track?.album ?? ''),
-      cell(clock(row.track?.duration ?? null), 'time'),
-    );
-    return tr;
-  }));
+  renderHead();
+  const list = columns();
+  const covers = showCovers();
+  rowsElement.replaceChildren(...shown.map((row, index) => rowElement(row, index, list, covers)));
+  showEmpty();
+  // The heading's buttons act on what is listed, so a search with no matches leaves nothing to play.
+  for (const id of ['play-all', 'shuffle-all', 'add-all']) byId<HTMLButtonElement>(id).disabled = !listed().length;
   markSelected();
   markPlaying();
 }
 
 /** Selected lines that are still on screen, in screen order. */
 const selectedRows = () => shown.filter((r) => selected.has(r.key));
+const selectedTracks = () => selectedRows().flatMap((r) => (r.track ? [r.track] : []));
 
 function markSelected(): void {
   for (const tr of rowsElement.children as HTMLCollectionOf<HTMLElement>) {
-    tr.classList.toggle('chosen', selected.has(shown[Number(tr.dataset.index)]!.key));
+    const chosen = selected.has(shown[Number(tr.dataset.index)]!.key);
+    tr.classList.toggle('chosen', chosen);
+    tr.setAttribute('aria-selected', String(chosen));
   }
   renderTools();
 }
@@ -330,75 +414,115 @@ function markSelected(): void {
 function markPlaying(): void {
   const path = player.current?.path;
   for (const tr of rowsElement.children as HTMLCollectionOf<HTMLElement>) {
-    tr.classList.toggle('playing', shown[Number(tr.dataset.index)]?.track?.path === path);
+    tr.classList.toggle('playing', !!path && shown[Number(tr.dataset.index)]?.track?.path === path);
   }
+}
+
+/** Fills the line under the heading; strings are text, objects are links. */
+function say(...parts: (string | { link: string; run: () => void } | false | 0)[]): void {
+  const nodes: (Node | string)[] = [];
+  for (const part of parts) {
+    if (!part) continue;
+    if (nodes.length) nodes.push(', ');
+    if (typeof part === 'string') {
+      nodes.push(part);
+    } else {
+      const button = element('button', part.link);
+      button.onclick = part.run;
+      nodes.push(button);
+    }
+  }
+  byId('summary').replaceChildren(...nodes);
 }
 
 function renderHeader(): void {
   const playlist = openPlaylist();
-  const grid = showingGrid();
-  const sectionName = { songs: 'Library', albums: 'Albums', artists: 'Artists', duplicates: 'Duplicates' }[section];
-  byId('heading').textContent = playlist ? playlist.name : browse ? browse.label : sectionName;
-  search.placeholder = !grid ? 'Search title, artist, album'
-    : section === 'albums' ? 'Search album or artist' : 'Search artist';
-  if (library && showingDuplicates()) {
-    byId('summary').textContent = duplicates.summary();
-    return;
+  byId('heading').textContent =
+    page.name === 'playlist' ? (playlist?.name ?? '')
+    : page.name === 'group' ? page.label
+    : SECTIONS[page.name];
+  byId('back').hidden = !trail.length;
+  const kind = gridKind();
+  search.placeholder = kind ? `Search ${SECTIONS[page.name as Section].toLowerCase()}` : 'Search these songs';
+
+  const rows = library && !kind && !onDuplicates() ? viewRows() : [];
+  const list = rows.flatMap((r) => (r.track ? [r.track] : []));
+  const pictured = page.name === 'group' && (page.kind === 'album' || page.kind === 'artist') && list.length > 0;
+  const hero = byId<HTMLImageElement>('hero');
+  hero.hidden = !pictured;
+  if (pictured) {
+    hero.classList.toggle('round', page.name === 'group' && page.kind === 'artist');
+    showArt(hero, list[0]!.path, true);
   }
-  if (library && grid) {
-    const total = groups().length;
-    byId('summary').textContent = `${total} ${total === 1 ? section.slice(0, -1) : section}`;
-    return;
+
+  byId('actions').hidden = !list.length && !playlist;
+  byId('add-all').hidden = page.name !== 'group';
+  byId('playlist-more').hidden = !playlist;
+
+  if (!library) return say();
+  if (onDuplicates()) return say(duplicates.summary());
+  if (kind) return say(several(groups(kind).length, kind));
+
+  if (playlist) {
+    const repeats = rows.filter((r) => r.repeat).length;
+    if (!repeats) repeatsOnly = false;
+    const missing = rows.length - list.length;
+    return say(
+      songs(rows.length),
+      list.length > 0 && totalTime(list),
+      repeats > 0 && `${repeats} repeated`,
+      missing > 0 && `${missing} missing`,
+      !writable(playlist) && 'cannot be edited because it is not UTF-8 text',
+    );
   }
-  if (!library) {
-    byId('summary').textContent = '';
-    return;
+  if (page.name === 'group' && page.kind === 'album' && list.length) {
+    const first = list[0]!;
+    const artist = first.albumArtist;
+    return say(
+      !!artist && { link: artist, run: () => open({ name: 'group', kind: 'artist', key: artist, label: artist }) },
+      !!first.year && String(first.year),
+      first.genres.join(', '),
+      songs(list.length),
+      totalTime(list),
+    );
   }
-  const rows = viewRows();
-  const repeats = rows.filter((r) => r.repeat).length;
-  if (!repeats) repeatsOnly = false;
-  const parts = [songs(rows.length)];
-  const missing = rows.filter((r) => !r.track).length;
-  if (repeats) parts.push(`${repeats} repeated`);
-  if (missing) parts.push(`${missing} missing`);
-  if (playlist?.original?.readOnly) parts.push('cannot be edited because it is not UTF-8 text');
-  if (!playlist && browse) parts[0] += browse.kind === 'album' ? ' on this album' : ' by this artist';
-  if (!playlist && !browse && looseOnly) parts[0] += ' not in any playlist,';
-  if (!playlist && !browse) {
-    const unreadable = library.tracks.filter((t) => !t.readable).length;
-    if (unreadable) parts.push(`${unreadable} with unreadable tags`);
-    parts[0] += ` on ${library.root}`;
+  if (page.name === 'group') {
+    const albums = page.kind === 'artist' ? new Set(list.map(albumKey)).size : 0;
+    return say(albums > 0 && several(albums, 'album'), songs(list.length), totalTime(list));
   }
-  byId('summary').textContent = parts.join(', ');
+  const unreadable = list.filter((t) => !t.readable).length;
+  say(
+    looseOnly && page.name === 'songs' ? `${songs(list.length)} not in any playlist` : songs(list.length),
+    list.length > 0 && totalTime(list),
+    list.length > 0 && `${(list.reduce((sum, t) => sum + t.size, 0) / 1024 ** 3).toFixed(1)} GB`,
+    unreadable > 0 && `${unreadable} with unreadable tags`,
+  );
 }
 
 function renderTools(): void {
   const playlist = openPlaylist();
-  const editable = !!playlist && !playlist.original?.readOnly;
+  const editable = !!playlist && writable(playlist);
+  const kind = gridKind();
   const count = selectedRows().length;
-  byId('tools').hidden = !library || showingGrid() || showingDuplicates();
-
-  const option = (value: string, text: string) => new Option(text, value);
-  addTo.replaceChildren(
-    option('', count ? `Add ${songs(count)} to…` : 'Add to playlist…'),
-    ...playlists().filter((d) => d.id !== view && !d.original?.readOnly).map((d) => option(d.id, d.name)),
-    option('new', 'New playlist…'),
-  );
-  addTo.disabled = !selectedRows().some((r) => r.track);
+  const show = (id: string, visible: boolean) => (byId(id).hidden = !visible);
+  show('tools', !!library && !onDuplicates() && (!kind || kind === 'album'));
+  show('order-label', kind === 'album');
+  show('columns', !kind);
+  show('selection', count > 0);
+  byId('selected-count').textContent = `${number.format(count)} selected`;
+  const playable = selectedTracks().length > 0;
+  show('add-selected', playable);
+  show('queue-selected', playable);
+  show('remove', editable);
 
   const repeats = playlist ? repeatPositions(playlist.entries).size : 0;
-  const show = (id: string, visible: boolean) => (byId(id).hidden = !visible);
-  show('remove', editable);
-  byId<HTMLButtonElement>('remove').disabled = !count;
   show('repeats', repeats > 0);
   byId('repeats').setAttribute('aria-pressed', String(repeatsOnly));
   show('remove-repeats', editable && repeats > 0);
-  show('rename', editable);
   show('fix-missing', editable && playlist.entries.some((e) => e.path === null));
-  show('loose', !playlist && !browse);
+  show('loose', page.name === 'songs' && !count);
   byId('loose').setAttribute('aria-pressed', String(looseOnly));
-  show('delete', !!playlist);
-  byId('hint').textContent = !editable ? ''
+  byId('hint').textContent = !editable || count || playlist.entries.length < 2 ? ''
     : canReorder() ? 'Drag songs to reorder.'
     : 'To reorder, turn off the search, filter and column sorting.';
 }
@@ -418,339 +542,158 @@ function renderPending(): void {
   byId<HTMLButtonElement>('save').disabled = !library?.canSave || saving;
 }
 
+function tell(message: string): void {
+  notice = message;
+  renderPending();
+}
+
 function renderSidebar(): void {
-  const current = view ? null : browse ? (browse.kind === 'album' ? 'albums' : 'artists') : section;
-  for (const [id, name] of [['nav-library', 'songs'], ['nav-albums', 'albums'], ['nav-artists', 'artists'], ['nav-duplicates', 'duplicates']] as const) {
-    byId(id).classList.toggle('active', current === name);
+  const current = page.name === 'group' ? `${page.kind}s` : page.name;
+  // Genres and years are offered only when the songs carry them.
+  const missing = new Set([
+    !library?.tracks.some((t) => t.genres.length) && 'genres',
+    !library?.tracks.some((t) => t.year) && 'years',
+  ]);
+  for (const button of document.querySelectorAll<HTMLButtonElement>('.nav[data-page]')) {
+    const name = button.dataset.page!;
+    button.classList.toggle('active', current === name);
+    button.hidden = !!library && missing.has(name);
   }
   byId('new-playlist').hidden = !library;
+  byId('import-playlist').hidden = !library;
   byId('playlists').replaceChildren(...(library ? playlists() : []).map((playlist) => {
-    const button = document.createElement('button');
-    button.className = 'nav';
+    const button = element('button', '', 'nav');
     button.dataset.id = playlist.id;
-    button.classList.toggle('active', playlist.id === view);
+    button.innerHTML = icon('playlist');
+    button.classList.toggle('active', page.name === 'playlist' && playlist.id === page.id);
     button.classList.toggle('changed', isChanged(playlist));
-    const name = document.createElement('span');
-    name.textContent = playlist.name;
-    const count = document.createElement('small');
-    count.textContent = String(playlist.entries.length);
-    button.append(name, count);
-    button.addEventListener('click', () => open(playlist.id, null, 'songs'));
+    button.append(element('span', playlist.name), element('small', String(playlist.entries.length)));
+    button.addEventListener('click', () => open({ name: 'playlist', id: playlist.id }));
+    button.addEventListener('contextmenu', (event) => {
+      event.preventDefault();
+      showMenu(playlistMenu(playlist), event.clientX, event.clientY);
+    });
     return button;
   }));
 }
 
 function render(): void {
-  if (view && library && !openPlaylist()) view = null;
+  if (page.name === 'playlist' && library && !openPlaylist()) page = { name: 'songs' };
   renderSidebar();
   renderHeader();
   renderRows();
   renderPending();
 }
 
-function open(next: string | null, within: Browse | null = null, into: typeof section = section): void {
-  if (showingGrid()) gridScroll[section] = byId('grid').scrollTop;
-  view = next;
-  browse = within;
-  section = into;
+/* ---------- Moving around ---------- */
+
+const scrollingNow = (): HTMLElement => (gridKind() ? byId('grid') : scroller);
+const here = () => ({ page, scroll: scrollingNow().scrollTop });
+
+function arrive(next: Page, scroll: number): void {
+  page = next;
   sort = null;
   repeatsOnly = false;
   looseOnly = false;
   selected = new Set();
+  anchor = cursor = 0;
   search.value = '';
-  byId('scroller').scrollTop = 0;
+  if (next.name in SECTIONS && next.name !== 'duplicates') remember({ page: next.name });
   render();
-  byId('grid').scrollTop = gridScroll[section];
+  scrollingNow().scrollTop = scroll;
 }
 
-function discardAll(): void {
-  drafts = new Map();
-  history = [];
-  selected = new Set();
+function open(next: Page): void {
+  // Choosing from the sidebar starts a fresh trail; going deeper keeps one.
+  trail = next.name === 'group' ? [...trail, here()] : [];
+  arrive(next, 0);
 }
 
-function showState(state: CardState): void {
-  const message = byId('message');
-  if (state.kind === 'ready') {
-    if (draftRoot !== state.library.root) {
-      discardAll();
-      notice = '';
-      draftRoot = state.library.root;
-    }
-    if (library?.root !== state.library.root) {
-      duplicates.forget();
-    }
-    library = state.library;
-    tracks = new Map(library.tracks.map((t) => [t.path, t]));
-    message.textContent = '';
-  } else {
-    library = null;
-    tracks = new Map();
-    duplicates.forget();
-    player.stop();
-    message.textContent =
-      state.kind === 'loading' ? `Reading ${state.root} … ${state.done} of ${state.total || '?'} songs`
-      : state.kind === 'error' ? state.message
-      : state.ejected ? 'Ejected. You can unplug the player now.'
-      : 'No player found. Plug it in and choose USB mass storage, or use "Choose folder…".';
-  }
-  byId('eject').hidden = !library?.canEject;
-  void showSpace();
-  render();
+function back(): void {
+  const last = trail.pop();
+  if (last) arrive(last.page, last.scroll);
 }
 
-const takenNames = (except?: string) => playlists().filter((d) => d.id !== except).map((d) => d.name);
-
-async function newPlaylist(paths: string[] = []): Promise<void> {
-  if (!library) return;
-  const name = await askName('Name of the new playlist', '', 'Create', (v) => nameProblem(v, takenNames()));
-  if (name === null || !library) return;
-  const id = `new:${++newCount}`;
-  const entries = addSongs([], paths, linePrefix(library.playlists));
-  edit({ id, original: null, name, entries, deleted: false });
-  // Stay put when filling the playlist from a selection; open it when it starts empty.
-  if (!paths.length) open(id);
-}
-
-async function addToPlaylist(id: string, paths: string[]): Promise<void> {
-  const draft = playlists().find((d) => d.id === id);
-  if (!draft || !library || draft.original?.readOnly || !paths.length) return;
-  // A song picked twice in the same go is a repeat too.
-  const unique = [...new Set(paths)];
-  const held = alreadyIn(draft.entries, unique);
-  let adding = paths;
-  if (held.length || unique.length < paths.length) {
-    const one = held.length === 1 ? tracks.get(held[0]!)?.title : undefined;
-    const text = one ? `"${one}" is already in "${draft.name}".`
-      : held.length ? `${songs(held.length)} you picked ${held.length === 1 ? 'is' : 'are'} already in "${draft.name}".`
-      : 'You picked the same song more than once.';
-    const choice = await choose(text, ['Skip repeats', 'Add anyway', 'Cancel']);
-    if (choice !== 0 && choice !== 1) return;
-    if (choice === 0) adding = unique.filter((p) => !held.includes(p));
-  }
-  if (!adding.length) {
-    notice = 'Nothing new to add.';
-    renderPending();
-    return;
-  }
-  edit({ ...draft, entries: addSongs(draft.entries, adding, linePrefix(library.playlists)) });
-}
-
-const selectedPaths = () => selectedRows().flatMap((r) => (r.track ? [r.track.path] : []));
-
-function removeSelected(): void {
-  const draft = openPlaylist();
-  if (!draft || draft.original?.readOnly) return;
-  const positions = new Set(selectedRows().map((r) => Number(r.key)));
-  if (positions.size) edit({ ...draft, entries: removeAt(draft.entries, positions) });
-}
-
-function replace(draft: Draft, paths: ReadonlyMap<number, string>): void {
-  if (library) edit({ ...draft, entries: replaceAt(draft.entries, paths, linePrefix(library.playlists)) });
-}
-
-/** Points missing lines at the songs they evidently meant, after showing which. */
-async function fixMissing(): Promise<void> {
-  const draft = openPlaylist();
-  if (!draft || !library || draft.original?.readOnly) return;
-  const found = repairs(draft.entries, library.tracks);
-  const missing = draft.entries.filter((e) => e.path === null).length;
-  const rest = missing - found.size;
-  const unmatched = rest
-    ? `${songs(rest)} could not be matched. Right-click one to choose a replacement, if there is a likely one.`
-    : '';
-  if (!found.size) {
-    notice = unmatched;
-    renderPending();
-    return;
-  }
-  const listed = [...found].slice(0, 8).map(([i, match]) => `${draft.entries[i]!.raw}\n    becomes ${match.path}`);
-  if (found.size > listed.length) listed.push(`and ${found.size - listed.length} more`);
-  const text = [`Replace ${found.size} missing ${found.size === 1 ? 'song' : 'songs'}?`, ...listed, unmatched];
-  if ((await choose(text.filter(Boolean).join('\n'), ['Replace', 'Cancel'])) !== 0) return;
-  replace(draft, new Map([...found].map(([i, match]) => [i, match.path])));
-}
-
-async function ejectCard(): Promise<void> {
-  if (changes().length) {
-    notice = 'Save or discard your playlist changes first.';
-    renderPending();
-    return;
-  }
-  // Let go of the file that is playing.
-  player.stop();
-  const button = byId<HTMLButtonElement>('eject');
-  button.disabled = true;
-  button.textContent = 'Ejecting…';
-  const problem = await window.card.eject();
-  button.disabled = false;
-  button.textContent = 'Eject';
-  if (problem) {
-    notice = `Not ejected: ${problem}`;
-    renderPending();
-  }
-}
-
-async function showSpace(): Promise<void> {
-  const space = library ? await window.card.getSpace() : null;
-  const gb = (bytes: number) => (bytes / 1024 ** 3).toFixed(1);
-  byId('space').textContent = space ? `${gb(space.free)} GB free of ${gb(space.total)} GB` : '';
-}
-
-async function save(): Promise<void> {
-  const pending = changes();
-  if (!pending.length || saving) return;
-  saving = true;
-  renderPending();
-  const openName = openPlaylist()?.name;
-  const result = await window.card.save(pending.map(toChange), pending.map(describe));
-  saving = false;
-  if (result.kind === 'saved') {
-    discardAll();
-    notice = result.backup ? `Saved. Backup: ${result.backup}` : 'Saved.';
-    // A renamed or new playlist now has a new file name.
-    view = playlists().find((d) => d.name === openName)?.id ?? null;
-  } else if (result.kind === 'failed') {
-    notice = `Not saved: ${result.message}`;
-  }
-  render();
-}
-
-byId('nav-library').addEventListener('click', () => open(null, null, 'songs'));
-byId('nav-albums').addEventListener('click', () => open(null, null, 'albums'));
-byId('nav-artists').addEventListener('click', () => open(null, null, 'artists'));
-byId('nav-duplicates').addEventListener('click', () => {
-  notice = '';
-  open(null, null, 'duplicates');
-  void duplicates.check(() => window.card.findDuplicates());
-});
-byId('new-playlist').addEventListener('click', () => void newPlaylist());
-byId('rescan').addEventListener('click', () => void window.card.rescan());
-byId('choose').addEventListener('click', () => void window.card.chooseFolder());
-search.addEventListener('input', renderRows);
-byId('repeats').addEventListener('click', () => {
-  repeatsOnly = !repeatsOnly;
-  sort = null;
-  selected = new Set();
-  byId('scroller').scrollTop = 0;
-  render();
-});
-byId('remove').addEventListener('click', removeSelected);
-byId('fix-missing').addEventListener('click', () => void fixMissing());
-byId('eject').addEventListener('click', () => void ejectCard());
-byId('loose').addEventListener('click', () => {
-  looseOnly = !looseOnly;
-  selected = new Set();
-  byId('scroller').scrollTop = 0;
-  render();
-});
-byId('remove-repeats').addEventListener('click', () => {
-  const draft = openPlaylist();
-  if (draft) edit({ ...draft, entries: removeRepeats(draft.entries) });
-});
-byId('rename').addEventListener('click', async () => {
-  const draft = openPlaylist();
-  if (!draft) return;
-  const name = await askName('New name', draft.name, 'Rename', (v) =>
-    v === draft.name ? null : nameProblem(v, takenNames(draft.id)));
-  if (name !== null && name !== draft.name) edit({ ...draft, name });
-});
-byId('delete').addEventListener('click', async () => {
-  const draft = openPlaylist();
-  if (!draft) return;
-  const text = `Delete the playlist "${draft.name}"?\nThe songs stay on the card.`;
-  if ((await choose(text, ['Delete', 'Cancel'])) === 0) edit({ ...draft, deleted: true });
-});
-addTo.addEventListener('change', () => {
-  const id = addTo.value;
-  const paths = selectedPaths();
-  addTo.value = '';
-  if (id === 'new') void newPlaylist(paths);
-  else if (id) void addToPlaylist(id, paths);
-});
-byId('undo').addEventListener('click', () => {
-  drafts = history.pop() ?? drafts;
-  selected = new Set();
-  notice = '';
-  render();
-});
-byId('discard').addEventListener('click', async () => {
-  if ((await choose('Discard all unsaved playlist changes?', ['Discard', 'Cancel'])) !== 0) return;
-  discardAll();
-  notice = '';
-  render();
-});
-byId('save').addEventListener('click', () => void save());
-
-for (const th of document.querySelectorAll<HTMLElement>('th[data-sort]')) {
-  th.addEventListener('click', () => {
-    const key = th.dataset.sort as SortKey;
-    // Up, then down, then back to the list's own order.
-    sort = sort?.key !== key ? { key, direction: 1 } : sort.direction === 1 ? { key, direction: -1 } : null;
-    renderRows();
-  });
-}
-
-const rowIndex = (event: Event): number | null => {
-  const tr = (event.target as HTMLElement).closest('tr');
-  return tr?.dataset.index === undefined ? null : Number(tr.dataset.index);
-};
-
-// Click selects one line, Ctrl (or Cmd) adds or removes one, Shift selects a run.
-rowsElement.addEventListener('click', (event) => {
-  const index = rowIndex(event);
-  if (index === null) return;
-  const key = shown[index]!.key;
-  if (event.shiftKey) {
-    const [from, to] = [Math.min(anchor, index), Math.max(anchor, index)];
-    selected = new Set(shown.slice(from, to + 1).map((r) => r.key));
-  } else {
-    if (event.ctrlKey || event.metaKey) {
-      if (!selected.delete(key)) selected.add(key);
-    } else {
-      selected = new Set([key]);
-    }
-    anchor = index;
-  }
+function select(index: number): void {
+  const row = shown[index];
+  if (!row) return;
+  selected = new Set([row.key]);
+  anchor = cursor = index;
   markSelected();
-});
+}
 
-// Playing from a row queues everything on screen, in the order shown.
-rowsElement.addEventListener('dblclick', (event) => {
-  const index = rowIndex(event);
-  const row = index === null ? undefined : shown[index];
-  if (!row?.track) return;
+/** Brings a song into view, in this list if it is here and in the list of all songs if not. */
+function reveal(track: Track): void {
+  const find = () => shown.findIndex((r) => r.track?.path === track.path);
+  if (find() < 0) {
+    trail = [...trail, here()];
+    arrive({ name: 'songs' }, 0);
+  }
+  const index = find();
+  if (index < 0) return;
+  select(index);
+  rowsElement.children[index]?.scrollIntoView({ block: 'center' });
+  scroller.focus({ preventScroll: true });
+}
+
+function playFrom(index: number): void {
   const playable = shown.filter((r) => r.track);
-  player.play(playable.map((r) => r.track!), playable.indexOf(row));
-});
+  const at = playable.indexOf(shown[index]!);
+  if (at >= 0) player.play(playable.map((r) => r.track!), at);
+}
 
-function menuFor(row: Row): MenuItem[] {
+/* ---------- Menus ---------- */
+
+function addItems(list: readonly Track[]): MenuItem[] {
+  const paths = list.map((t) => t.path);
+  const open = page.name === 'playlist' ? page.id : null;
+  return [
+    { heading: paths.length > 1 ? `Add ${songs(paths.length)} to` : 'Add to' },
+    ...playlists()
+      .filter((d) => d.id !== open && writable(d))
+      .map((d) => ({ label: d.name, run: () => void addToPlaylist(d.id, paths) })),
+    { label: 'New playlist…', run: () => void newPlaylist(paths) },
+  ];
+}
+
+const queueItems = (list: readonly Track[]): MenuItem[] => [
+  { label: 'Play next', run: () => player.playNext(list) },
+  { label: 'Add to queue', run: () => player.addToQueue(list) },
+];
+
+/** For a whole album, artist, genre or year. */
+const listMenu = (list: Track[]): MenuItem[] => [
+  { label: 'Play', run: () => player.play(list, 0) },
+  { label: 'Shuffle', run: () => player.playShuffled(list) },
+  ...queueItems(list),
+  'line',
+  ...addItems(list),
+];
+
+function rowMenu(index: number): MenuItem[] {
+  const row = shown[index]!;
   const { track } = row;
   const items: MenuItem[] = [];
   if (track) {
-    items.push(
-      { label: 'Play', run: () => {
-        const playable = shown.filter((r) => r.track);
-        player.play(playable.map((r) => r.track!), playable.indexOf(row));
-      } },
-    );
+    const chosen = selectedTracks();
+    items.push({ label: 'Play', run: () => playFrom(index) }, ...queueItems(chosen), 'line');
     if (track.album) {
       // A self-titled album would otherwise read the same as the artist below it.
       const selfTitled = track.album === track.artist || track.album === track.albumArtist;
       items.push({
         label: `Go to ${track.album}${selfTitled ? ' (album)' : ''}`,
-        run: () => open(null, { kind: 'album', key: albumKey(track), label: track.album }),
+        run: () => open({ name: 'group', kind: 'album', key: albumKey(track), label: track.album }),
       });
     }
     // The song's artist and, for a guest on someone else's album, the album's artist too.
     for (const name of new Set([track.artist, track.albumArtist])) {
-      if (name) items.push({ label: `Go to ${name}`, run: () => open(null, { kind: 'artist', key: name, label: name }) });
+      if (name) items.push({ label: `Go to ${name}`, run: () => open({ name: 'group', kind: 'artist', key: name, label: name }) });
     }
-    const paths = selectedPaths();
-    items.push('line', ...addItems(paths));
+    items.push({ label: 'Song info', run: () => showInfo(track) });
+    items.push('line', ...addItems(chosen));
   }
   const playlist = openPlaylist();
-  if (playlist && !playlist.original?.readOnly) {
+  if (playlist && writable(playlist)) {
     const position = Number(row.key);
     const likely = track ? [] : candidates(row.fallback, library?.tracks ?? []).slice(0, 8);
     if (likely.length) {
@@ -765,41 +708,429 @@ function menuFor(row: Row): MenuItem[] {
   return items;
 }
 
-rowsElement.addEventListener('contextmenu', (event) => {
-  const index = rowIndex(event);
-  if (index === null) return;
-  event.preventDefault();
-  const row = shown[index]!;
-  // Right-clicking outside the selection moves the selection there.
-  if (!selected.has(row.key)) {
-    selected = new Set([row.key]);
-    anchor = index;
-    markSelected();
+const playlistMenu = (draft: Draft): MenuItem[] => [
+  { label: 'Rename…', run: writable(draft) ? () => void rename(draft) : null },
+  { label: 'Export…', run: () => void exportPlaylist(draft) },
+  'line',
+  { label: 'Delete playlist…', run: () => void remove(draft) },
+];
+
+const columnMenu = (): MenuItem[] => [
+  { heading: 'Show' },
+  ...COLUMNS.map((column) => ({
+    label: column.label,
+    checked: prefs.columns.includes(column.id),
+    run: () => {
+      const chosen = new Set(prefs.columns);
+      if (!chosen.delete(column.id)) chosen.add(column.id);
+      remember({ columns: [...chosen] });
+      sort = null;
+      renderRows();
+    },
+  })),
+];
+
+/* ---------- Playlist editing ---------- */
+
+const takenNames = (except?: string) => playlists().filter((d) => d.id !== except).map((d) => d.name);
+
+async function newPlaylist(paths: string[] = []): Promise<void> {
+  if (!library) return;
+  const name = await askName('Name of the new playlist', '', 'Create', (v) => nameProblem(v, takenNames()));
+  if (name === null || !library) return;
+  const id = `new:${++newCount}`;
+  const entries = addSongs([], paths, linePrefix(library.playlists));
+  edit({ id, original: null, name, entries, deleted: false });
+  // Stay put when filling the playlist from a selection; open it when it starts empty.
+  if (!paths.length) open({ name: 'playlist', id });
+}
+
+async function addToPlaylist(id: string, paths: string[]): Promise<void> {
+  const draft = playlists().find((d) => d.id === id);
+  if (!draft || !library || !writable(draft) || !paths.length) return;
+  // A song picked twice in the same go is a repeat too.
+  const unique = [...new Set(paths)];
+  const held = alreadyIn(draft.entries, unique);
+  let adding = paths;
+  if (held.length || unique.length < paths.length) {
+    const one = held.length === 1 ? tracks.get(held[0]!)?.title : undefined;
+    const text = one ? `"${one}" is already in "${draft.name}".`
+      : held.length ? `${songs(held.length)} you picked ${held.length === 1 ? 'is' : 'are'} already in "${draft.name}".`
+      : 'You picked the same song more than once.';
+    const choice = await choose(text, ['Skip repeats', 'Add anyway', 'Cancel']);
+    if (choice !== 0 && choice !== 1) return;
+    if (choice === 0) adding = unique.filter((p) => !held.includes(p));
   }
-  showMenu(menuFor(row), event.clientX, event.clientY);
+  if (!adding.length) return tell('Nothing new to add.');
+  edit({ ...draft, entries: addSongs(draft.entries, adding, linePrefix(library.playlists)) });
+}
+
+function removeSelected(): void {
+  const draft = openPlaylist();
+  if (!draft || !writable(draft)) return;
+  const positions = new Set(selectedRows().map((r) => Number(r.key)));
+  if (positions.size) edit({ ...draft, entries: removeAt(draft.entries, positions) });
+}
+
+async function rename(draft: Draft): Promise<void> {
+  const name = await askName('New name', draft.name, 'Rename', (v) =>
+    v === draft.name ? null : nameProblem(v, takenNames(draft.id)));
+  if (name !== null && name !== draft.name) edit({ ...draft, name });
+}
+
+async function remove(draft: Draft): Promise<void> {
+  const text = `Delete the playlist "${draft.name}"?\nThe songs stay on the card.`;
+  if ((await choose(text, ['Delete playlist', 'Cancel'])) === 0) edit({ ...draft, deleted: true });
+}
+
+async function exportPlaylist(draft: Draft): Promise<void> {
+  try {
+    const saved = await window.card.exportPlaylist(draft.name, draft.entries.map(({ raw, path }) => ({ raw, path })));
+    if (saved) tell(`Exported to ${saved}`);
+  } catch (error) {
+    tell(`Not exported: ${(error as Error).message}`);
+  }
+}
+
+async function importPlaylist(): Promise<void> {
+  if (!library) return;
+  let found: Awaited<ReturnType<CardApi['importPlaylist']>>;
+  try {
+    found = await window.card.importPlaylist();
+  } catch (error) {
+    return tell(`Not imported: ${(error as Error).message}`);
+  }
+  if (!found || !library) return;
+  if (!found.entries.length) return tell('That file lists no songs.');
+  // A name the card accepts and does not already have.
+  const base = found.name.replace(/[\\/:*?"<>|]/g, ' ').replace(/^\.+/, '').slice(0, 90).replace(/[. ]+$/, '').trim() || 'Playlist';
+  let name = base;
+  for (let n = 2; nameProblem(name, takenNames()) && n < 100; n++) name = `${base} ${n}`;
+  const prefix = linePrefix(library.playlists);
+  const entries = found.entries.map(({ raw, path }) =>
+    ({ raw: path === null ? raw : prefix + path, path, comments: [] }));
+  const missing = entries.filter((e) => e.path === null).length;
+  const id = `new:${++newCount}`;
+  edit({ id, original: null, name, entries, deleted: false });
+  open({ name: 'playlist', id });
+  if (missing) tell(`${songs(missing)} in that file ${missing === 1 ? 'was' : 'were'} not found on this card.`);
+}
+
+function replace(draft: Draft, paths: ReadonlyMap<number, string>): void {
+  if (library) edit({ ...draft, entries: replaceAt(draft.entries, paths, linePrefix(library.playlists)) });
+}
+
+/** Points missing lines at the songs they evidently meant, after showing which. */
+async function fixMissing(): Promise<void> {
+  const draft = openPlaylist();
+  if (!draft || !library || !writable(draft)) return;
+  const found = repairs(draft.entries, library.tracks);
+  const rest = draft.entries.filter((e) => e.path === null).length - found.size;
+  const unmatched = rest
+    ? `${songs(rest)} could not be matched. Right-click one to choose a replacement, if there is a likely one.`
+    : '';
+  if (!found.size) return tell(unmatched);
+  const listed = [...found].slice(0, 8).map(([i, match]) => `${draft.entries[i]!.raw}\n    becomes ${match.path}`);
+  if (found.size > listed.length) listed.push(`and ${found.size - listed.length} more`);
+  const text = [`Replace ${found.size} missing ${found.size === 1 ? 'song' : 'songs'}?`, ...listed, unmatched];
+  if ((await choose(text.filter(Boolean).join('\n'), ['Replace', 'Cancel'])) !== 0) return;
+  replace(draft, new Map([...found].map(([i, match]) => [i, match.path])));
+}
+
+async function save(): Promise<void> {
+  const pending = changes();
+  if (!pending.length || saving || !library?.canSave) return;
+  saving = true;
+  renderPending();
+  const openName = openPlaylist()?.name;
+  const result = await window.card.save(pending.map(toChange), pending.map(describe));
+  saving = false;
+  if (result.kind === 'saved') {
+    forgetEdits();
+    notice = result.backup ? `Saved. Backup: ${result.backup}` : 'Saved.';
+    // A renamed or new playlist now has a new file name.
+    const saved = openName === undefined ? undefined : playlists().find((d) => d.name === openName);
+    if (saved) page = { name: 'playlist', id: saved.id };
+  } else if (result.kind === 'failed') {
+    notice = `Not saved: ${result.message}`;
+  }
+  render();
+}
+
+/* ---------- The card ---------- */
+
+async function showDevice(): Promise<void> {
+  const root = library?.root;
+  const drive = root?.match(/^([A-Z]:)[\\/]?$/i)?.[1];
+  const name = byId('card-name');
+  name.textContent = !root ? 'No player' : drive ? `Player (${drive})` : (root.split(/[\\/]/).filter(Boolean).pop() ?? root);
+  name.title = root ?? '';
+  byId('eject').hidden = !library?.canEject;
+  const space = root ? await window.card.getSpace() : null;
+  const gb = (bytes: number) => (bytes / 1024 ** 3).toFixed(1);
+  byId('space').textContent = space ? `${gb(space.free)} GB free of ${gb(space.total)} GB` : '';
+  byId('space-bar').hidden = !space;
+  if (space) byId('space-used').style.width = `${Math.round((1 - space.free / space.total) * 100)}%`;
+}
+
+async function ejectCard(): Promise<void> {
+  if (changes().length) return tell('Save or discard your playlist changes first.');
+  // Let go of the file that is playing.
+  player.stop();
+  const button = byId<HTMLButtonElement>('eject');
+  button.disabled = true;
+  byId('space').textContent = 'Ejecting…';
+  const problem = await window.card.eject();
+  button.disabled = false;
+  if (problem) {
+    tell(`Not ejected: ${problem}`);
+    void showDevice();
+  }
+}
+
+function showState(state: CardState): void {
+  if (state.kind === 'ready') {
+    if (draftRoot !== state.library.root) {
+      forgetEdits();
+      notice = '';
+      trail = [];
+      if (page.name === 'group' || page.name === 'playlist') page = { name: 'songs' };
+      draftRoot = state.library.root;
+    }
+    if (library?.root !== state.library.root) duplicates.forget();
+    library = state.library;
+    tracks = new Map(library.tracks.map((t) => [t.path, t]));
+  } else {
+    library = null;
+    tracks = new Map();
+    duplicates.forget();
+    player.stop();
+  }
+  byId('message').hidden = state.kind === 'ready';
+  byId('message-text').textContent =
+    state.kind === 'ready' ? ''
+    : state.kind === 'loading' ? `Reading ${state.root}… ${state.done} of ${state.total || '?'} songs`
+    : state.kind === 'error' ? state.message
+    : state.ejected ? 'Ejected. You can unplug the player now.'
+    : 'No player found. Plug it in and choose USB mass storage, or choose its folder.';
+  byId('choose').hidden = state.kind === 'ready' || state.kind === 'loading';
+  render();
+  void showDevice();
+}
+
+/* ---------- Controls ---------- */
+
+const on = (id: string, run: (button: HTMLElement) => void) =>
+  byId(id).addEventListener('click', () => run(byId(id)));
+
+/** The songs the heading's buttons act on: everything listed. */
+const listed = () => shown.flatMap((r) => (r.track ? [r.track] : []));
+
+for (const button of document.querySelectorAll<HTMLButtonElement>('.nav[data-page]')) {
+  button.addEventListener('click', () => {
+    const name = button.dataset.page as Section;
+    if (name === 'duplicates') notice = '';
+    open({ name });
+    if (name === 'duplicates') void duplicates.check(() => window.card.findDuplicates());
+  });
+}
+
+on('back', back);
+on('play-all', () => player.play(listed(), 0));
+on('shuffle-all', () => player.playShuffled(listed()));
+on('add-all', (button) => showMenuUnder(addItems(listed()), button));
+on('playlist-more', (button) => {
+  const draft = openPlaylist();
+  if (draft) showMenuUnder(playlistMenu(draft), button);
+});
+on('add-selected', (button) => showMenuUnder(addItems(selectedTracks()), button));
+on('queue-selected', () => player.addToQueue(selectedTracks()));
+on('remove', removeSelected);
+on('columns', (button) => showMenuUnder(columnMenu(), button));
+on('fix-missing', () => void fixMissing());
+on('new-playlist', () => void newPlaylist());
+on('import-playlist', () => void importPlaylist());
+on('eject', () => void ejectCard());
+on('card-more', (button) => showMenuUnder([
+  { label: 'Rescan', run: library ? () => void window.card.rescan() : null },
+  { label: 'Choose folder…', run: () => void window.card.chooseFolder() },
+], button));
+on('choose', () => void window.card.chooseFolder());
+on('now', () => {
+  if (player.current) reveal(player.current);
+});
+on('loose', () => {
+  looseOnly = !looseOnly;
+  selected = new Set();
+  scroller.scrollTop = 0;
+  render();
+});
+on('repeats', () => {
+  repeatsOnly = !repeatsOnly;
+  sort = null;
+  selected = new Set();
+  scroller.scrollTop = 0;
+  render();
+});
+on('remove-repeats', () => {
+  const draft = openPlaylist();
+  if (draft) edit({ ...draft, entries: removeRepeats(draft.entries) });
+});
+on('undo', undo);
+on('discard', async () => {
+  if ((await choose('Discard all unsaved playlist changes?', ['Discard changes', 'Cancel'])) !== 0) return;
+  forgetEdits();
+  notice = '';
+  render();
+});
+on('save', () => void save());
+
+const albumOrderSelect = byId<HTMLSelectElement>('album-order');
+albumOrderSelect.value = prefs.albumOrder;
+albumOrderSelect.addEventListener('change', () => {
+  remember({ albumOrder: albumOrderSelect.value as AlbumOrder });
+  byId('grid').scrollTop = 0;
+  renderRows();
+});
+search.addEventListener('input', renderRows);
+byId('head').addEventListener('contextmenu', (event) => {
+  event.preventDefault();
+  showMenu(columnMenu(), event.clientX, event.clientY);
 });
 
+const rowIndex = (event: Event): number | null => {
+  const tr = (event.target as HTMLElement).closest('tr');
+  return tr?.dataset.index === undefined ? null : Number(tr.dataset.index);
+};
+
+/** A menu for a line acts on the selection, so a line outside it becomes the selection. */
+function menuAt(index: number, x: number, y: number): void {
+  if (!selected.has(shown[index]!.key)) select(index);
+  cursor = index;
+  showMenu(rowMenu(index), x, y);
+}
+
+// Click selects one line, Ctrl (or Cmd) adds or removes one, Shift selects a run.
+rowsElement.addEventListener('click', (event) => {
+  const index = rowIndex(event);
+  if (index === null) return;
+  const button = (event.target as HTMLElement).closest('button');
+  if (button) {
+    const box = button.getBoundingClientRect();
+    menuAt(index, box.right - 220, box.bottom + 2);
+    return;
+  }
+  const key = shown[index]!.key;
+  if (event.shiftKey) {
+    const [from, to] = [Math.min(anchor, index), Math.max(anchor, index)];
+    selected = new Set(shown.slice(from, to + 1).map((r) => r.key));
+  } else {
+    if (event.ctrlKey || event.metaKey) {
+      if (!selected.delete(key)) selected.add(key);
+    } else {
+      selected = new Set([key]);
+    }
+    anchor = index;
+  }
+  cursor = index;
+  scroller.focus({ preventScroll: true });
+  markSelected();
+});
+
+// Playing from a row queues everything on screen, in the order shown.
+rowsElement.addEventListener('dblclick', (event) => {
+  const index = rowIndex(event);
+  if (index !== null && !(event.target as HTMLElement).closest('button')) playFrom(index);
+});
+
+scroller.addEventListener('contextmenu', (event) => {
+  if ((event.target as HTMLElement).closest('thead')) return;
+  // The menu key has no pointer, so its menu opens by the line itself.
+  const pointed = rowIndex(event);
+  const index = pointed ?? (selected.size ? cursor : null);
+  if (index === null || !shown[index]) return;
+  event.preventDefault();
+  const box = rowsElement.children[index]!.getBoundingClientRect();
+  menuAt(index, pointed === null ? box.left + 60 : event.clientX, pointed === null ? box.bottom : event.clientY);
+});
+
+/** Arrow keys move through the list; Shift keeps hold of where the selection started. */
+function move(to: number, extend: boolean): void {
+  const index = Math.max(0, Math.min(shown.length - 1, to));
+  if (extend) {
+    const [from, until] = [Math.min(anchor, index), Math.max(anchor, index)];
+    selected = new Set(shown.slice(from, until + 1).map((r) => r.key));
+    cursor = index;
+    markSelected();
+  } else {
+    select(index);
+  }
+  rowsElement.children[index]?.scrollIntoView({ block: 'nearest' });
+}
+
 document.addEventListener('keydown', (event) => {
-  if ((event.target as Element).closest('input, select, dialog')) return;
-  // Mac keyboards send Backspace for their delete key.
-  if (event.key === 'Delete' || event.key === 'Backspace') removeSelected();
-  if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'a') {
+  const target = event.target as Element;
+  if (target.closest('dialog, #menu')) return;
+  const command = event.ctrlKey || event.metaKey;
+  const key = event.key.toLowerCase();
+  if (command && key === 'f') {
+    event.preventDefault();
+    search.focus();
+    search.select();
+  } else if (command && key === 's') {
+    event.preventDefault();
+    void save();
+  } else if (event.altKey && event.key === 'ArrowLeft') {
+    event.preventDefault();
+    back();
+  } else if (event.key === 'Escape') {
+    if (target === search && search.value) {
+      search.value = '';
+      renderRows();
+    } else {
+      selected = new Set();
+      markSelected();
+    }
+  } else if (target.closest('input, select')) {
+    return;
+  } else if (command && key === 'z') {
+    undo();
+  } else if (command && key === 'i') {
+    const track = selectedTracks()[0];
+    if (track) showInfo(track);
+  } else if (command && key === 'a') {
     event.preventDefault();
     selected = new Set(shown.map((r) => r.key));
     markSelected();
+  } else if (event.key === 'Delete' || event.key === 'Backspace') {
+    // Mac keyboards send Backspace for their delete key.
+    removeSelected();
+  } else if (!command && !target.closest('button') && shown.length) {
+    const from = selected.size ? cursor : -1;
+    const steps: Record<string, number> = {
+      ArrowDown: from + 1, ArrowUp: from - 1, PageDown: from + 10, PageUp: from - 10,
+      Home: 0, End: shown.length - 1,
+    };
+    const to = steps[event.key];
+    if (to !== undefined) {
+      event.preventDefault();
+      move(to, event.shiftKey);
+    } else if (event.key === 'Enter' && selected.size) {
+      playFrom(cursor);
+    }
   }
+});
+// The mouse's own back button.
+window.addEventListener('mouseup', (event) => {
+  if (event.button === 3) back();
 });
 
 // Dragging: onto a playlist's name to add songs, or within a playlist to reorder.
 rowsElement.addEventListener('dragstart', (event) => {
   const index = rowIndex(event);
   if (index === null || !event.dataTransfer) return;
-  if (!selected.has(shown[index]!.key)) {
-    selected = new Set([shown[index]!.key]);
-    anchor = index;
-    markSelected();
-  }
-  event.dataTransfer.setData(SONGS, JSON.stringify(selectedPaths()));
+  if (!selected.has(shown[index]!.key)) select(index);
+  event.dataTransfer.setData(SONGS, JSON.stringify(selectedTracks().map((t) => t.path)));
   event.dataTransfer.effectAllowed = 'copyMove';
 });
 
@@ -841,7 +1172,8 @@ rowsElement.addEventListener('drop', (event) => {
 
 const sidebarTarget = (event: DragEvent): HTMLElement | null => {
   const button = (event.target as HTMLElement).closest<HTMLElement>('button[data-id]');
-  const usable = button && button.dataset.id !== view && event.dataTransfer?.types.includes(SONGS);
+  const open = page.name === 'playlist' ? page.id : null;
+  const usable = button && button.dataset.id !== open && event.dataTransfer?.types.includes(SONGS);
   return usable ? button : null;
 };
 

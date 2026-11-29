@@ -1,5 +1,5 @@
 /** Reads a card. Nothing in this file writes to it. */
-import { readdir, readFile } from 'node:fs/promises';
+import { readdir, readFile, stat } from 'node:fs/promises';
 import { extname, join, posix } from 'node:path';
 import { parseFile } from 'music-metadata';
 import { isAudio } from '../shared/formats.js';
@@ -31,10 +31,25 @@ async function findAudio(root: string, folder = ''): Promise<string[]> {
 export async function readTrack(root: string, path: string): Promise<Track> {
   const fileTitle = posix.basename(path, posix.extname(path));
   const folder = posix.dirname(path) === '.' ? '' : posix.basename(posix.dirname(path));
+  const info = await stat(join(root, path)).catch(() => null);
+  const file = {
+    path,
+    // Creation time is when the file was copied to the card. Some systems do not report it.
+    added: info ? info.birthtimeMs || info.mtimeMs : 0,
+    size: info?.size ?? 0,
+    format: posix.extname(path).slice(1).toUpperCase(),
+  };
   try {
     const { common, format } = await parseFile(join(root, path), { skipCovers: true });
     return {
-      path,
+      ...file,
+      genres: common.genres ?? [],
+      year: common.year ?? null,
+      composer: common.composers?.join(', ') ?? '',
+      label: common.labels?.join(', ') ?? '',
+      sampleRate: format.sampleRate ?? null,
+      bitDepth: format.bitsPerSample ?? null,
+      bitrate: format.bitrate ?? null,
       title: common.title || fileTitle,
       artist: common.artist || common.albumArtist || '',
       albumArtist: common.albumArtist || common.artist || '',
@@ -46,8 +61,9 @@ export async function readTrack(root: string, path: string): Promise<Track> {
     };
   } catch {
     return {
-      path, title: fileTitle, artist: '', albumArtist: '', album: folder,
+      ...file, title: fileTitle, artist: '', albumArtist: '', album: folder,
       trackNo: null, discNo: null, duration: null, readable: false,
+      genres: [], year: null, composer: '', label: '', sampleRate: null, bitDepth: null, bitrate: null,
     };
   }
 }

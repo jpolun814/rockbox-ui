@@ -118,7 +118,7 @@ test('saving is on for an ordinary card', async () => {
 
 test('albums and artists group by album artist', () => {
   const song = (path: string, artist: string, albumArtist: string, album: string): Track => ({
-    path, title: path, artist, albumArtist, album, trackNo: null, discNo: null, duration: null, readable: true,
+    path, title: path, artist, albumArtist, album, trackNo: null, discNo: null, duration: null, readable: true, genres: [], year: null, composer: "", label: "", added: 0, size: 1, format: "FLAC", sampleRate: null, bitDepth: null, bitrate: null,
   });
   const library = [
     song('1', 'Band', 'Band', 'Indigo'),

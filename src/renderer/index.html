@@ -8,80 +8,137 @@
 </head>
 <body>
   <nav id="sidebar">
-    <button class="nav" id="nav-library">Library</button>
-    <button class="nav" id="nav-albums">Albums</button>
-    <button class="nav" id="nav-artists">Artists</button>
-    <button class="nav" id="nav-duplicates">Duplicates</button>
-    <h2>Playlists</h2>
-    <div id="playlists"></div>
-    <button class="nav" id="new-playlist">+ New playlist</button>
-    <div class="card-buttons">
+    <div id="device">
+      <div class="device-row">
+        <span class="device-icon" data-icon="card"></span>
+        <strong id="card-name">No player</strong>
+        <button class="icon-button" id="eject" data-icon="eject" title="Eject" aria-label="Eject" hidden></button>
+        <button class="icon-button" id="card-more" data-icon="more" title="Card options" aria-label="Card options"></button>
+      </div>
+      <div id="space-bar" hidden><i id="space-used"></i></div>
       <small id="space"></small>
-      <button id="eject" hidden>Eject</button>
-      <button id="rescan">Rescan</button>
-      <button id="choose">Choose folder…</button>
     </div>
+
+    <h2>Library</h2>
+    <button class="nav" data-page="songs" data-icon="songs">Songs</button>
+    <button class="nav" data-page="recent" data-icon="recent">Recently added</button>
+    <button class="nav" data-page="albums" data-icon="albums">Albums</button>
+    <button class="nav" data-page="artists" data-icon="artists">Artists</button>
+    <button class="nav" data-page="genres" data-icon="genres">Genres</button>
+    <button class="nav" data-page="years" data-icon="years">Years</button>
+    <button class="nav" data-page="duplicates" data-icon="duplicates">Duplicates</button>
+
+    <div class="heading-row">
+      <h2>Playlists</h2>
+      <button class="quiet" id="new-playlist">New</button>
+      <button class="quiet" id="import-playlist" title="Import a playlist file">Import</button>
+    </div>
+    <div id="playlists"></div>
   </nav>
 
   <main>
     <header>
-      <div>
-        <h1 id="heading">Library</h1>
+      <button class="icon-button" id="back" data-icon="back" title="Back (Alt+Left)" aria-label="Back" hidden></button>
+      <img id="hero" class="cover" alt="" hidden>
+      <div class="titles">
+        <h1 id="heading">Songs</h1>
         <p id="summary"></p>
+        <div id="actions">
+          <button class="primary" id="play-all" data-icon="play">Play</button>
+          <button id="shuffle-all" data-icon="shuffle">Shuffle</button>
+          <button id="add-all">Add to playlist</button>
+          <button class="icon-button" id="playlist-more" data-icon="more" title="Rename, export or delete" aria-label="Playlist options"></button>
+        </div>
       </div>
-      <input id="search" type="search" placeholder="Search title, artist, album">
+      <input id="search" type="search" placeholder="Search" aria-label="Search">
     </header>
+
     <div id="tools">
-      <select id="add-to" aria-label="Add the selected songs to a playlist"></select>
-      <button id="remove">Remove from playlist</button>
-      <button id="repeats" aria-pressed="false">Show repeats only</button>
+      <div id="selection">
+        <span id="selected-count"></span>
+        <button id="add-selected">Add to playlist</button>
+        <button id="queue-selected">Add to queue</button>
+        <button id="remove">Remove from playlist</button>
+      </div>
+      <button class="toggle" id="repeats" aria-pressed="false">Show repeats only</button>
       <button id="remove-repeats">Remove all repeats</button>
       <button id="fix-missing">Fix missing songs…</button>
-      <button id="loose" aria-pressed="false">Not in any playlist</button>
+      <button class="toggle" id="loose" aria-pressed="false">Not in any playlist</button>
       <span id="hint"></span>
-      <button id="rename">Rename</button>
-      <button id="delete">Delete playlist</button>
+      <label id="order-label">Sort by
+        <select id="album-order">
+          <option value="name">Name</option>
+          <option value="artist">Artist</option>
+          <option value="year">Year</option>
+          <option value="added">Recently added</option>
+        </select>
+      </label>
+      <button class="quiet" id="columns">Columns</button>
     </div>
+
     <div id="pending" hidden>
-      <span id="pending-text"></span>
-      <button id="undo">Undo</button>
+      <span id="pending-text" role="status"></span>
+      <button id="undo" title="Ctrl+Z">Undo</button>
       <button id="discard">Discard changes</button>
-      <button id="save">Save</button>
+      <button class="primary" id="save" title="Ctrl+S">Save</button>
     </div>
-    <div id="message"></div>
+
+    <div id="message" hidden>
+      <p id="message-text"></p>
+      <button class="primary" id="choose" hidden>Choose folder…</button>
+    </div>
     <div id="grid" hidden></div>
     <div id="dupes" hidden></div>
-    <div id="scroller">
+    <div id="scroller" tabindex="0" aria-label="Songs">
       <table>
-        <thead>
-          <tr>
-            <th class="art" aria-label="Cover"></th>
-            <th data-sort="title">Title</th>
-            <th data-sort="artist">Artist</th>
-            <th data-sort="album">Album</th>
-            <th class="time" data-sort="duration">Time</th>
-          </tr>
-        </thead>
+        <colgroup id="cols"></colgroup>
+        <thead><tr id="head"></tr></thead>
         <tbody id="rows"></tbody>
       </table>
+      <div id="empty" hidden>
+        <p id="empty-text"></p>
+        <button id="empty-action"></button>
+      </div>
     </div>
   </main>
 
+  <aside id="queue" aria-label="Up next" hidden>
+    <div class="heading-row">
+      <h2>Up next</h2>
+      <button class="quiet" id="queue-clear">Clear</button>
+      <button class="icon-button" id="queue-close" data-icon="close" title="Close" aria-label="Close"></button>
+    </div>
+    <ol id="queue-list"></ol>
+    <p id="queue-note"></p>
+  </aside>
+
   <footer>
-    <div class="transport">
-      <button id="previous" title="Previous" aria-label="Previous">⏮</button>
-      <button id="play" title="Play or pause (space)" aria-label="Play">▶</button>
-      <button id="next" title="Next" aria-label="Next">⏭</button>
+    <button id="now" title="Show in library">
+      <img id="now-art" class="cover" src="default-cover.svg" alt="">
+      <span class="now-text">
+        <span id="now-title">Nothing playing</span>
+        <small id="now-artist"></small>
+      </span>
+    </button>
+    <div class="center">
+      <div class="transport">
+        <button class="icon-button toggle" id="shuffle" data-icon="shuffle" aria-label="Shuffle" aria-pressed="false"></button>
+        <button class="icon-button" id="previous" data-icon="previous" title="Previous" aria-label="Previous"></button>
+        <button class="icon-button" id="play" data-icon="play" title="Play or pause (space)" aria-label="Play"></button>
+        <button class="icon-button" id="next" data-icon="next" title="Next" aria-label="Next"></button>
+        <button class="icon-button toggle" id="repeat" data-icon="repeat" aria-label="Repeat" aria-pressed="false"></button>
+      </div>
+      <div class="timeline">
+        <span id="elapsed">0:00</span>
+        <input id="seek" type="range" min="0" max="1000" value="0" aria-label="Seek" disabled>
+        <span id="length">0:00</span>
+      </div>
     </div>
-    <img id="now-art" class="cover" src="default-cover.svg" alt="">
-    <div class="now">
-      <div id="now-title">Nothing playing</div>
-      <div id="now-artist"></div>
+    <div class="right">
+      <button class="icon-button toggle" id="queue-toggle" data-icon="queue" title="Up next" aria-label="Up next" aria-pressed="false"></button>
+      <button class="icon-button" id="mute" data-icon="volume" aria-label="Mute"></button>
+      <input id="volume" type="range" min="0" max="100" value="80" aria-label="Volume">
     </div>
-    <span id="elapsed">0:00</span>
-    <input id="seek" type="range" min="0" max="1000" value="0" aria-label="Seek" disabled>
-    <span id="length">0:00</span>
-    <label class="volume">Volume <input id="volume" type="range" min="0" max="100" value="80"></label>
   </footer>
 
   <div id="menu" role="menu" hidden></div>
@@ -92,6 +149,17 @@
       <input id="ask-input" type="text" autocomplete="off">
       <p id="ask-problem"></p>
       <div id="ask-buttons"></div>
+    </form>
+  </dialog>
+
+  <dialog id="info">
+    <form method="dialog">
+      <div class="info-head">
+        <img id="info-art" class="cover" alt="">
+        <h2 id="info-title"></h2>
+      </div>
+      <dl id="info-list"></dl>
+      <div class="info-foot"><button>Close</button></div>
     </form>
   </dialog>
 

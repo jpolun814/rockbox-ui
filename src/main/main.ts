@@ -1,6 +1,6 @@
 import { app, BrowserWindow, dialog, ipcMain, Menu, protocol } from 'electron';
-import { stat, statfs } from 'node:fs/promises';
-import { join } from 'node:path';
+import { readFile, stat, statfs, writeFile } from 'node:fs/promises';
+import { basename, extname, isAbsolute, join, relative } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { findDuplicates } from '../core/duplicates.js';
 import { eject } from '../core/eject.js';
@@ -8,7 +8,8 @@ import { findCard, isCard } from '../core/find-card.js';
 import { knownPaths, readLibrary, readPlaylists } from '../core/library.js';
 import { canRemove, planRemoval, removeDuplicates } from '../core/remove.js';
 import { canSave, savePlaylists } from '../core/save.js';
-import type { CardState, DuplicateChoice, PlaylistChange, SaveResult } from '../shared/types.js';
+import { decodePlaylist, exportText, matchEntries } from '../core/transfer.js';
+import type { CardState, DuplicateChoice, ImportedEntry, PlaylistChange, SaveResult } from '../shared/types.js';
 import { coverFor, forgetCovers } from './art.js';
 import { serveAudio } from './serve-audio.js';
 
@@ -127,12 +128,13 @@ async function remove(choices: DuplicateChoice[]): Promise<SaveResult> {
     const answer = await dialog.showMessageBox(window!, {
       type: 'warning',
       message: `Delete ${plan.files.length} ${plan.files.length === 1 ? 'file' : 'files'} from ${root}?`,
+      // The buttons say what they do.
       detail: [
         shown.join('\n'),
         plan.summary.length ? `Playlists:\n${plan.summary.join('\n')}` : 'No playlist needs changing.',
         'One copy of each song is kept. Deleted files cannot be recovered.',
       ].join('\n\n'),
-      buttons: ['Delete', 'Cancel'],
+      buttons: [`Delete ${plan.files.length} ${plan.files.length === 1 ? 'file' : 'files'}`, 'Cancel'],
       defaultId: 1,
       cancelId: 1,
     });
@@ -180,7 +182,46 @@ async function ejectCard(): Promise<string | null> {
   }
 }
 
+const PLAYLIST_FILES = [{ name: 'Playlists', extensions: ['m3u8', 'm3u'] }];
+
+/** Writes a copy of a playlist wherever the user picks on the computer. */
+async function exportPlaylist(name: string, entries: ImportedEntry[]): Promise<string | null> {
+  if (state.kind !== 'ready') return null;
+  const { root, tracks } = state.library;
+  const result = await dialog.showSaveDialog(window!, {
+    title: 'Export playlist',
+    defaultPath: join(app.getPath('documents'), `${name}.m3u8`),
+    filters: PLAYLIST_FILES,
+  });
+  if (result.canceled || !result.filePath) return null;
+  // Only ever a playlist file, so this can never write over music.
+  const target = /\.m3u8?$/i.test(extname(result.filePath)) ? result.filePath : `${result.filePath}.m3u8`;
+  const fromCard = relative(root, target);
+  if (!fromCard.startsWith('..') && !isAbsolute(fromCard)) {
+    await dialog.showMessageBox(window!, { message: 'Choose a folder on your computer, not on the card.' });
+    return null;
+  }
+  await writeFile(target, exportText(entries, tracks), 'utf8');
+  return target;
+}
+
+async function importPlaylist(): Promise<{ name: string; entries: ImportedEntry[] } | null> {
+  if (state.kind !== 'ready') return null;
+  const { tracks } = state.library;
+  const result = await dialog.showOpenDialog(window!, {
+    title: 'Import playlist',
+    filters: PLAYLIST_FILES,
+    properties: ['openFile'],
+  });
+  const file = result.filePaths[0];
+  if (result.canceled || !file) return null;
+  const text = decodePlaylist(await readFile(file));
+  return { name: basename(file, extname(file)), entries: matchEntries(text, tracks) };
+}
+
 function registerHandlers(): void {
+  ipcMain.handle('playlist:export', (_event, name: string, entries: ImportedEntry[]) => exportPlaylist(name, entries));
+  ipcMain.handle('playlist:import', () => importPlaylist());
   ipcMain.handle('card:eject', () => ejectCard());
   ipcMain.handle('card:space', async () => {
     const root = currentRoot();
@@ -238,7 +279,7 @@ function registerHandlers(): void {
     if (!track) return missing();
     try {
       if (url.host !== 'art') return await serveAudio(join(root, path), request.headers.get('range'));
-      const cover = await coverFor(root, track);
+      const cover = await coverFor(root, track, url.searchParams.has('large'));
       if (!cover) return missing();
       return new Response(new Uint8Array(cover), { headers: { 'Content-Type': 'image/jpeg' } });
     } catch {

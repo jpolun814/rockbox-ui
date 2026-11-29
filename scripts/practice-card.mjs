@@ -17,7 +17,7 @@ import { flac, makeFakeCard } from './fake-card.mjs';
 const target = join(process.env.LOCALAPPDATA ?? homedir(), 'rockbox-ui-practice-card');
 
 // Changing this rebuilds practice cards made by earlier versions.
-const MARKER_TEXT = 'Practice card made by rockbox-ui, version 3.\n';
+const MARKER_TEXT = 'Practice card made by rockbox-ui, version 4.\n';
 
 async function build() {
   const write = (path, data) => {
@@ -42,6 +42,10 @@ async function build() {
       if (track.albumArtist) tags.albumartist = track.albumArtist;
       if (track.trackNo !== null) tags.tracknumber = track.trackNo;
       if (track.discNo !== null) tags.discnumber = track.discNo;
+      if (track.year !== null) tags.date = track.year;
+      if (track.genres[0]) tags.genre = track.genres[0];
+      if (track.composer) tags.composer = track.composer;
+      if (track.label) tags.label = track.label;
       // MP3 names are kept so playlists still match; they just will not play.
       write(track.path, track.path.toLowerCase().endsWith('.flac') ? flac({ seconds: Math.max(1, track.duration ?? 1), tags, mark: marks.get(track.path) }) : '');
     }

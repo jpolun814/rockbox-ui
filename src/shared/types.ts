@@ -1,6 +1,26 @@
 /** Shapes passed between the file-handling side and the screens. Types only. */
 
+/** A line of a playlist file brought in from the computer. */
+export interface ImportedEntry {
+  raw: string;
+  /** The song on this card it matches, if any. */
+  path: string | null;
+}
+
 export interface Track {
+  genres: string[];
+  year: number | null;
+  composer: string;
+  label: string;
+  /** When the file arrived on the card, in milliseconds. */
+  added: number;
+  size: number;
+  /** "FLAC", "MP3" and so on. */
+  format: string;
+  sampleRate: number | null;
+  bitDepth: number | null;
+  /** Bits per second. */
+  bitrate: number | null;
   /** Path from the card's root with forward slashes, e.g. "Album/01 Song.flac". */
   path: string;
   title: string;
@@ -108,4 +128,8 @@ export interface CardApi {
   getSpace(): Promise<{ free: number; total: number } | null>;
   /** Resolves with why it could not be ejected, or null once it has been. */
   eject(): Promise<string | null>;
+  /** Saves a copy of a playlist on the computer; resolves with where, or null if cancelled. */
+  exportPlaylist(name: string, entries: ImportedEntry[]): Promise<string | null>;
+  /** Asks for a playlist file; null if cancelled. */
+  importPlaylist(): Promise<{ name: string; entries: ImportedEntry[] } | null>;
 }

@@ -6,6 +6,7 @@ import type { PlaylistEntry, Track } from '../shared/types.js';
 
 const track = (path: string, title = ''): Track => ({
   path, title, artist: '', album: '', albumArtist: '', trackNo: null, discNo: null, duration: 1, readable: true,
+  genres: [], year: null, composer: '', label: '', added: 0, size: 1, format: 'FLAC', sampleRate: null, bitDepth: null, bitrate: null,
 });
 const tracks = [
   track('New/Album A/01 Intro.flac', 'Intro'),

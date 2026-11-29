@@ -30,26 +30,57 @@ The app is not signed with a paid developer certificate, so your computer may wa
 1. Connect your player by USB and choose its storage (disk) mode, or put its card in a card reader.
 2. Open Rockbox UI. It finds the card by itself. If it doesn't, click **Choose folder…** and pick the top level of the card, the folder that contains `.rockbox`.
 
-Click **Rescan** if you change files on the card while the app is open. When you have finished, click **Eject** before unplugging. The space left on the card is shown beside it.
+The card and its free space are shown at the top left. If you change files on the card while the app is open, choose **Rescan** from the **⋯** button there. When you have finished, click the eject button before unplugging.
 
-## Browse and play
+## Browse
 
-- **Library** lists every song. Search it, or click a column heading to sort. **Not in any playlist** shows the songs you have not put anywhere yet.
-- **Albums** and **Artists** show your music grouped.
-- Right-click a song to play it, jump to its album or artist, or add it to a playlist.
-- Right-click an album or artist to play all of it, or add all of it to a playlist.
-- Double-click a song to play it on your computer. The space bar pauses, and your keyboard's media keys work too.
+- **Songs** lists everything. **Recently added** puts the newest files first.
+- **Albums**, **Artists**, **Genres** and **Years** show your music grouped, using the information stored in the files. Albums can be sorted by name, artist, year or date added.
+- Click a column heading to sort. **Columns** (or right-clicking the headings) chooses what is shown: artist, album, album artist, genre, year, composer, label, audio quality, date added and length.
+- Right-click a song, or use its **⋯** button, to play it, queue it, go to its album or artist, add it to a playlist, or see **Song info**.
+- Right-click an album, artist, genre or year to play, shuffle, queue or add all of it.
+- **Back** returns to where you were.
+
+## Play
+
+- Double-click a song to play it on your computer. **Play** and **Shuffle** above a list start the whole list.
+- The bar at the bottom has shuffle, repeat (all songs or just one), volume and **Up next**.
+- **Up next** shows what is coming. **Play next** and **Add to queue** put songs there.
+- Click the song in the bar to find it in your library.
+- Your keyboard's media keys work too.
+
+The app remembers your volume, shuffle, repeat, columns and where you were.
 
 ## Playlists
 
-- Click **+ New playlist** to make one.
-- Add songs by right-clicking them, dragging them onto a playlist's name, or using **Add to playlist**. Select several with Shift or Ctrl (Cmd on a Mac).
+- Click **New** beside **Playlists** to make one.
+- Add songs by right-clicking them, dragging them onto a playlist's name, or selecting them and clicking **Add to playlist**. Select several with Shift or Ctrl (Cmd on a Mac).
 - Drag songs within a playlist to reorder them.
 - If a playlist has repeated songs, **Show repeats only** lists them and **Remove all repeats** keeps one of each.
 - If songs in a playlist have been moved or renamed, they show as missing. **Fix missing songs** finds them again, and right-clicking a missing song offers likely replacements.
-- **Rename** and **Delete playlist** are above the song list. Deleting a playlist keeps its songs.
+- **Not in any playlist**, on the Songs page, shows the songs you have not put anywhere yet.
+- The **⋯** button above a playlist renames, exports or deletes it. Deleting a playlist keeps its songs.
+- **Export** saves a copy of a playlist on your computer. **Import** adds a `.m3u` or `.m3u8` file as a new playlist, matching its entries to the songs on the card.
 
 Nothing changes on the card until you click **Save**. **Undo** and **Discard changes** work until then.
+
+## Keyboard
+
+On a Mac, use Cmd where this says Ctrl.
+
+| Keys | Does |
+|---|---|
+| Space | Play or pause |
+| Arrow keys, Page Up, Page Down, Home, End | Move through a list (with Shift, select) |
+| Enter | Play the selected song |
+| Ctrl+A | Select everything listed |
+| Ctrl+F | Search |
+| Ctrl+I | Song info |
+| Ctrl+Z | Undo a playlist change |
+| Ctrl+S | Save |
+| Delete | Remove from the playlist |
+| Alt+Left | Back |
+| Esc | Clear the search or selection |
 
 ## Duplicate songs
 

@@ -20,6 +20,8 @@ const api: CardApi = {
   removeDuplicates: (choices) => ipcRenderer.invoke('card:remove-duplicates', choices),
   getSpace: () => ipcRenderer.invoke('card:space'),
   eject: () => ipcRenderer.invoke('card:eject'),
+  exportPlaylist: (name, entries) => ipcRenderer.invoke('playlist:export', name, entries),
+  importPlaylist: () => ipcRenderer.invoke('playlist:import'),
 };
 
 contextBridge.exposeInMainWorld('card', api);
