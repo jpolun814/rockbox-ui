@@ -4,6 +4,10 @@ Manage the music and playlists on your [Rockbox](https://www.rockbox.org/) playe
 
 Rockbox UI is an independent project, not part of Rockbox.
 
+## Compatibility
+
+Tested with **Rockbox 4.0** on a HiFiWalker H2. Other versions and players have not been tried. The app works with ordinary files on the card (songs, `.m3u8` playlists and Rockbox's settings file), so many are likely to work.
+
 ## Install
 
 Download the file for your computer from the project's **Releases** page.
