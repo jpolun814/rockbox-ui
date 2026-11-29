@@ -88,6 +88,20 @@ On a Mac, use Cmd where this says Ctrl.
 
 Different recordings or releases of a song are not treated as duplicates. For formats other than FLAC and MP3, only identical files are found.
 
+## Themes
+
+**Themes** lets you design your own look for the player.
+
+1. Start from a layout: cover on the left, big cover, or words only.
+2. Drag the pieces around the preview, and drag a corner to resize one. Tick the pieces you want, such as the title, progress bar, battery or clock.
+3. Choose colours, fonts from your player, and a background picture if you like.
+4. Name it and click **Save to card**.
+5. On the player, choose **Settings**, **Theme Settings**, **Browse Theme Files**, then your theme.
+
+Themes you made here can be opened and changed again. Other themes on the card are left as they are.
+
+The designer is for 320 by 240 colour screens. The preview uses your player's fonts; bars and menus may look slightly different on the player.
+
 ## Keeping your music safe
 
 - The app works on the card. It never changes or deletes the music stored on your computer.

@@ -19,6 +19,12 @@ Electron and TypeScript. Needs Node.js 26. Electron was chosen to run on Windows
 - Removing or moving a song can break the player's "resume" list if that song is in it.
 - Playback stops if the card is unplugged, and the app must let go of a file before removing it.
 
+## Themes
+
+`src/shared/theme.ts` writes only a small part of Rockbox's theme language, for a 320x240 colour screen. `.github/workflows/themes.yml` builds Rockbox 4.0's `checkwps` for `erosqnative` and runs `scripts/check-themes.mjs` against it. Add any new tag to the designs in that script. The checker reads syntax only; how a theme looks still has to be seen on a player.
+
+Themes are written only to `.rockbox/themes` and `.rockbox/wps`, and never over a theme without the app's marker and `design.json`.
+
 ## Running
 
 - `npm install`, then `npm start`.
