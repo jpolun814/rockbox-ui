@@ -579,9 +579,15 @@ function menuFor(row: Row): MenuItem[] {
         const playable = shown.filter((r) => r.track);
         player.play(playable.map((r) => r.track!), playable.indexOf(row));
       } },
-      { label: 'Go to album', run: track.album
-        ? () => open(null, { kind: 'album', key: albumKey(track), label: track.album }) : null },
     );
+    if (track.album) {
+      // A self-titled album would otherwise read the same as the artist below it.
+      const selfTitled = track.album === track.artist || track.album === track.albumArtist;
+      items.push({
+        label: `Go to ${track.album}${selfTitled ? ' (album)' : ''}`,
+        run: () => open(null, { kind: 'album', key: albumKey(track), label: track.album }),
+      });
+    }
     // The song's artist and, for a guest on someone else's album, the album's artist too.
     for (const name of new Set([track.artist, track.albumArtist])) {
       if (name) items.push({ label: `Go to ${name}`, run: () => open(null, { kind: 'artist', key: name, label: name }) });
