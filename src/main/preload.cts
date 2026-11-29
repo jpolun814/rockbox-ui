@@ -18,6 +18,8 @@ const api: CardApi = {
     ipcRenderer.on('card:duplicate-progress', (_event, done: number, total: number) => listener(done, total));
   },
   removeDuplicates: (choices) => ipcRenderer.invoke('card:remove-duplicates', choices),
+  getSpace: () => ipcRenderer.invoke('card:space'),
+  eject: () => ipcRenderer.invoke('card:eject'),
 };
 
 contextBridge.exposeInMainWorld('card', api);

@@ -39,10 +39,15 @@ export class Player {
     this.playButton.addEventListener('click', () => this.toggle());
     byId('next').addEventListener('click', () => this.go(this.index + 1));
     // Like most players: "previous" restarts the song unless it has only just begun.
-    byId('previous').addEventListener('click', () => {
-      if (audio.currentTime > 3 || this.index === 0) audio.currentTime = 0;
-      else this.go(this.index - 1);
-    });
+    byId('previous').addEventListener('click', () => this.back());
+    // The keyboard's media keys, and the system's own playback controls.
+    const keys: [MediaSessionAction, () => void][] = [
+      ['play', () => void audio.play()],
+      ['pause', () => audio.pause()],
+      ['nexttrack', () => this.go(this.index + 1)],
+      ['previoustrack', () => this.back()],
+    ];
+    for (const [action, run] of keys) navigator.mediaSession.setActionHandler(action, run);
     this.seek.addEventListener('input', () => {
       this.seeking = true;
       byId('elapsed').textContent = clock(this.seekTarget());
@@ -89,11 +94,17 @@ export class Player {
     this.audio.pause();
     this.audio.removeAttribute('src');
     this.audio.load();
+    navigator.mediaSession.metadata = null;
     byId('now-title').textContent = 'Nothing playing';
     byId('now-artist').textContent = '';
     showArt(byId<HTMLImageElement>('now-art'), null);
     this.showTime();
     this.onChange();
+  }
+
+  private back(): void {
+    if (this.audio.currentTime > 3 || this.index === 0) this.audio.currentTime = 0;
+    else this.go(this.index - 1);
   }
 
   private toggle(): void {
@@ -109,6 +120,7 @@ export class Player {
     this.audio.src = audioUrl(track.path);
     // A failure shows through the "error" event; an interrupted start needs no report.
     this.audio.play().catch(() => {});
+    navigator.mediaSession.metadata = new MediaMetadata({ title: track.title, artist: track.artist, album: track.album });
     byId('now-title').textContent = track.title;
     byId('now-artist').textContent = track.artist;
     showArt(byId<HTMLImageElement>('now-art'), track.path);

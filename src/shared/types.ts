@@ -83,10 +83,12 @@ export interface Library {
   canSave: boolean;
   /** False while removing songs from this card is switched off. */
   canRemove: boolean;
+  /** True when the card is a drive that can be ejected. */
+  canEject: boolean;
 }
 
 export type CardState =
-  | { kind: 'none' }
+  | { kind: 'none'; ejected?: boolean }
   | { kind: 'loading'; root: string; done: number; total: number }
   | { kind: 'ready'; library: Library }
   | { kind: 'error'; message: string };
@@ -102,4 +104,8 @@ export interface CardApi {
   findDuplicates(): Promise<DuplicateScan>;
   onDuplicateProgress(listener: (done: number, total: number) => void): void;
   removeDuplicates(choices: DuplicateChoice[]): Promise<SaveResult>;
+  /** Free and total bytes on the card's drive. */
+  getSpace(): Promise<{ free: number; total: number } | null>;
+  /** Resolves with why it could not be ejected, or null once it has been. */
+  eject(): Promise<string | null>;
 }

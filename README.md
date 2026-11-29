@@ -30,14 +30,15 @@ The app is not signed with a paid developer certificate, so your computer may wa
 1. Connect your player by USB and choose its storage (disk) mode, or put its card in a card reader.
 2. Open Rockbox UI. It finds the card by itself. If it doesn't, click **Choose folder…** and pick the top level of the card, the folder that contains `.rockbox`.
 
-Click **Rescan** if you change files on the card while the app is open. When you have finished, eject the drive from your computer before unplugging it.
+Click **Rescan** if you change files on the card while the app is open. When you have finished, click **Eject** before unplugging. The space left on the card is shown beside it.
 
 ## Browse and play
 
-- **Library** lists every song. Search it, or click a column heading to sort.
+- **Library** lists every song. Search it, or click a column heading to sort. **Not in any playlist** shows the songs you have not put anywhere yet.
 - **Albums** and **Artists** show your music grouped.
 - Right-click a song to play it, jump to its album or artist, or add it to a playlist.
-- Double-click a song to play it on your computer. The space bar pauses.
+- Right-click an album or artist to play all of it, or add all of it to a playlist.
+- Double-click a song to play it on your computer. The space bar pauses, and your keyboard's media keys work too.
 
 ## Playlists
 
@@ -45,6 +46,7 @@ Click **Rescan** if you change files on the card while the app is open. When you
 - Add songs by right-clicking them, dragging them onto a playlist's name, or using **Add to playlist**. Select several with Shift or Ctrl (Cmd on a Mac).
 - Drag songs within a playlist to reorder them.
 - If a playlist has repeated songs, **Show repeats only** lists them and **Remove all repeats** keeps one of each.
+- If songs in a playlist have been moved or renamed, they show as missing. **Fix missing songs** finds them again, and right-clicking a missing song offers likely replacements.
 - **Rename** and **Delete playlist** are above the song list. Deleting a playlist keeps its songs.
 
 Nothing changes on the card until you click **Save**. **Undo** and **Discard changes** work until then.

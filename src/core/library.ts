@@ -7,6 +7,7 @@ import type { Library, Playlist, Track } from '../shared/types.js';
 import { pathKey, resolveEntries } from './playlist.js';
 import { canRemove } from './remove.js';
 import { playlistFolder } from './rockbox.js';
+import { ejectCommand } from './eject.js';
 import { canSave } from './save.js';
 
 const PLAYLIST = new Set(['.m3u', '.m3u8']);
@@ -105,6 +106,6 @@ export async function readLibrary(
   const playlists = await readPlaylists(root, folder, knownPaths(paths));
   return {
     root, tracks, playlists, playlistFolder: folder,
-    canSave: await canSave(root), canRemove: await canRemove(root),
+    canSave: await canSave(root), canRemove: await canRemove(root), canEject: ejectCommand(root) !== null,
   };
 }

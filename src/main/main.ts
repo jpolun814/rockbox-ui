@@ -1,8 +1,9 @@
 import { app, BrowserWindow, dialog, ipcMain, Menu, protocol } from 'electron';
-import { stat } from 'node:fs/promises';
+import { stat, statfs } from 'node:fs/promises';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { findDuplicates } from '../core/duplicates.js';
+import { eject } from '../core/eject.js';
 import { findCard, isCard } from '../core/find-card.js';
 import { knownPaths, readLibrary, readPlaylists } from '../core/library.js';
 import { canRemove, planRemoval, removeDuplicates } from '../core/remove.js';
@@ -26,6 +27,9 @@ let state: CardState = { kind: 'none' };
 let chosenRoot: string | null = forcedRoot;
 let loading = false;
 let unsaved = false;
+/** Reading the whole card, or letting go of it: no time for anything else. */
+let scanning = false;
+let ejecting = false;
 
 function publish(next: CardState): void {
   state = next;
@@ -57,7 +61,7 @@ async function load(root: string): Promise<void> {
 
 /** Notices the card arriving or leaving, so what is on screen matches what is plugged in. */
 async function watchCard(): Promise<void> {
-  if (!loading) {
+  if (!loading && !ejecting) {
     const root = currentRoot();
     if (root && !(await isCard(root))) publish({ kind: 'none' });
     if (state.kind === 'none') {
@@ -160,16 +164,40 @@ async function remove(choices: DuplicateChoice[]): Promise<SaveResult> {
   return result;
 }
 
+async function ejectCard(): Promise<string | null> {
+  if (state.kind !== 'ready' || ejecting) return 'The card is not connected.';
+  if (scanning) return 'Wait for the duplicate check to finish.';
+  ejecting = true;
+  try {
+    await eject(state.library.root);
+    forgetCovers();
+    publish({ kind: 'none', ejected: true });
+    return null;
+  } catch (error) {
+    return (error as Error).message;
+  } finally {
+    ejecting = false;
+  }
+}
+
 function registerHandlers(): void {
+  ipcMain.handle('card:eject', () => ejectCard());
+  ipcMain.handle('card:space', async () => {
+    const root = currentRoot();
+    if (!root) return null;
+    const space = await statfs(root).catch(() => null);
+    return space && { free: space.bavail * space.bsize, total: space.blocks * space.bsize };
+  });
   ipcMain.handle('card:duplicates', () => {
     if (state.kind !== 'ready') throw new Error('The card is not connected.');
     const { root, tracks } = state.library;
     let reported = 0;
+    scanning = true;
     return findDuplicates(root, tracks.map((t) => t.path), (done, total) => {
       if (done - reported < total / 100) return;
       reported = done;
       window?.webContents.send('card:duplicate-progress', done, total);
-    });
+    }).finally(() => (scanning = false));
   });
   ipcMain.handle('card:remove-duplicates', (_event, choices: DuplicateChoice[]) => remove(choices));
   ipcMain.handle('card:save', (_event, changes: PlaylistChange[], summary: string[]) => save(changes, summary));

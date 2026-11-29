@@ -3,6 +3,7 @@ import {
   addSongs, alreadyIn, describe, draftOf, isChanged, linePrefix, moveTo, nameProblem,
   removeAt, removeRepeats, repeatPositions, toChange, type Draft,
 } from '../shared/edit.js';
+import { candidates, repairs, replaceAt } from '../shared/repair.js';
 import type { CardApi, CardState, Library, Track } from '../shared/types.js';
 import { askName, choose } from './ask.js';
 import { Duplicates } from './duplicates.js';
@@ -49,6 +50,8 @@ let section: 'songs' | 'albums' | 'artists' | 'duplicates' = 'songs';
 /** Where each grid was scrolled to, so that coming back lands in the same place. */
 const gridScroll = { songs: 0, albums: 0, artists: 0, duplicates: 0 };
 let repeatsOnly = false;
+/** Library only: just the songs that no playlist holds. */
+let looseOnly = false;
 let sort: { key: SortKey; direction: 1 | -1 } | null = null;
 let shown: Row[] = [];
 let selected = new Set<string>();
@@ -146,7 +149,36 @@ function tile(group: Group): HTMLButtonElement {
   button.append(image, name, detail);
   const kind = section === 'albums' ? 'album' : 'artist';
   button.addEventListener('click', () => open(null, { kind, key: group.key, label: group.name }));
+  button.addEventListener('contextmenu', (event) => {
+    event.preventDefault();
+    showMenu(groupMenu({ kind, key: group.key, label: group.name }), event.clientX, event.clientY);
+  });
   return button;
+}
+
+/** An album's or artist's songs, in album order. */
+const songsOf = (within: Browse): Track[] =>
+  (library?.tracks ?? [])
+    .filter((t) => (within.kind === 'album' ? albumKey(t) === within.key : isByArtist(t, within.key)))
+    .sort(albumOrder);
+
+function addItems(paths: string[]): MenuItem[] {
+  return [
+    { heading: paths.length > 1 ? `Add ${songs(paths.length)} to` : 'Add to' },
+    ...playlists()
+      .filter((d) => d.id !== view && !d.original?.readOnly)
+      .map((d) => ({ label: d.name, run: () => void addToPlaylist(d.id, paths) })),
+    { label: 'New playlist…', run: () => void newPlaylist(paths) },
+  ];
+}
+
+function groupMenu(within: Browse): MenuItem[] {
+  const all = songsOf(within);
+  return [
+    { label: 'Play', run: () => player.play(all, 0) },
+    'line',
+    ...addItems(all.map((t) => t.path)),
+  ];
 }
 
 function renderGrid(words: string[]): void {
@@ -162,12 +194,15 @@ function viewRows(): Row[] {
   if (!library) return [];
   const playlist = openPlaylist();
   if (!playlist) {
-    const chosen = browse;
-    const wanted = !chosen ? library.tracks : library.tracks.filter((t) =>
-      chosen.kind === 'album' ? albumKey(t) === chosen.key : isByArtist(t, chosen.key));
     // An album reads in track order, an artist album by album, the library by title.
-    const order = chosen ? albumOrder : (a: Track, b: Track) => compare(a.title, b.title) || albumOrder(a, b);
-    return [...wanted].sort(order).map((track) => ({
+    let wanted = browse
+      ? songsOf(browse)
+      : [...library.tracks].sort((a, b) => compare(a.title, b.title) || albumOrder(a, b));
+    if (looseOnly && !browse) {
+      const held = new Set(playlists().flatMap((d) => d.entries.map((e) => e.path)));
+      wanted = wanted.filter((t) => !held.has(t.path));
+    }
+    return wanted.map((track) => ({
       key: track.path, number: null, track, fallback: track.path, repeat: false, repeated: false,
     }));
   }
@@ -328,6 +363,7 @@ function renderHeader(): void {
   if (missing) parts.push(`${missing} missing`);
   if (playlist?.original?.readOnly) parts.push('cannot be edited because it is not UTF-8 text');
   if (!playlist && browse) parts[0] += browse.kind === 'album' ? ' on this album' : ' by this artist';
+  if (!playlist && !browse && looseOnly) parts[0] += ' not in any playlist,';
   if (!playlist && !browse) {
     const unreadable = library.tracks.filter((t) => !t.readable).length;
     if (unreadable) parts.push(`${unreadable} with unreadable tags`);
@@ -358,6 +394,9 @@ function renderTools(): void {
   byId('repeats').setAttribute('aria-pressed', String(repeatsOnly));
   show('remove-repeats', editable && repeats > 0);
   show('rename', editable);
+  show('fix-missing', editable && playlist.entries.some((e) => e.path === null));
+  show('loose', !playlist && !browse);
+  byId('loose').setAttribute('aria-pressed', String(looseOnly));
   show('delete', !!playlist);
   byId('hint').textContent = !editable ? ''
     : canReorder() ? 'Drag songs to reorder.'
@@ -416,6 +455,7 @@ function open(next: string | null, within: Browse | null = null, into: typeof se
   section = into;
   sort = null;
   repeatsOnly = false;
+  looseOnly = false;
   selected = new Set();
   search.value = '';
   byId('scroller').scrollTop = 0;
@@ -451,8 +491,11 @@ function showState(state: CardState): void {
     message.textContent =
       state.kind === 'loading' ? `Reading ${state.root} … ${state.done} of ${state.total || '?'} songs`
       : state.kind === 'error' ? state.message
+      : state.ejected ? 'Ejected. You can unplug the player now.'
       : 'No player found. Plug it in and choose USB mass storage, or use "Choose folder…".';
   }
+  byId('eject').hidden = !library?.canEject;
+  void showSpace();
   render();
 }
 
@@ -502,6 +545,58 @@ function removeSelected(): void {
   if (positions.size) edit({ ...draft, entries: removeAt(draft.entries, positions) });
 }
 
+function replace(draft: Draft, paths: ReadonlyMap<number, string>): void {
+  if (library) edit({ ...draft, entries: replaceAt(draft.entries, paths, linePrefix(library.playlists)) });
+}
+
+/** Points missing lines at the songs they evidently meant, after showing which. */
+async function fixMissing(): Promise<void> {
+  const draft = openPlaylist();
+  if (!draft || !library || draft.original?.readOnly) return;
+  const found = repairs(draft.entries, library.tracks);
+  const missing = draft.entries.filter((e) => e.path === null).length;
+  const rest = missing - found.size;
+  const unmatched = rest
+    ? `${songs(rest)} could not be matched. Right-click one to choose a replacement, if there is a likely one.`
+    : '';
+  if (!found.size) {
+    notice = unmatched;
+    renderPending();
+    return;
+  }
+  const listed = [...found].slice(0, 8).map(([i, match]) => `${draft.entries[i]!.raw}\n    becomes ${match.path}`);
+  if (found.size > listed.length) listed.push(`and ${found.size - listed.length} more`);
+  const text = [`Replace ${found.size} missing ${found.size === 1 ? 'song' : 'songs'}?`, ...listed, unmatched];
+  if ((await choose(text.filter(Boolean).join('\n'), ['Replace', 'Cancel'])) !== 0) return;
+  replace(draft, new Map([...found].map(([i, match]) => [i, match.path])));
+}
+
+async function ejectCard(): Promise<void> {
+  if (changes().length) {
+    notice = 'Save or discard your playlist changes first.';
+    renderPending();
+    return;
+  }
+  // Let go of the file that is playing.
+  player.stop();
+  const button = byId<HTMLButtonElement>('eject');
+  button.disabled = true;
+  button.textContent = 'Ejecting…';
+  const problem = await window.card.eject();
+  button.disabled = false;
+  button.textContent = 'Eject';
+  if (problem) {
+    notice = `Not ejected: ${problem}`;
+    renderPending();
+  }
+}
+
+async function showSpace(): Promise<void> {
+  const space = library ? await window.card.getSpace() : null;
+  const gb = (bytes: number) => (bytes / 1024 ** 3).toFixed(1);
+  byId('space').textContent = space ? `${gb(space.free)} GB free of ${gb(space.total)} GB` : '';
+}
+
 async function save(): Promise<void> {
   const pending = changes();
   if (!pending.length || saving) return;
@@ -541,6 +636,14 @@ byId('repeats').addEventListener('click', () => {
   render();
 });
 byId('remove').addEventListener('click', removeSelected);
+byId('fix-missing').addEventListener('click', () => void fixMissing());
+byId('eject').addEventListener('click', () => void ejectCard());
+byId('loose').addEventListener('click', () => {
+  looseOnly = !looseOnly;
+  selected = new Set();
+  byId('scroller').scrollTop = 0;
+  render();
+});
 byId('remove-repeats').addEventListener('click', () => {
   const draft = openPlaylist();
   if (draft) edit({ ...draft, entries: removeRepeats(draft.entries) });
@@ -644,14 +747,18 @@ function menuFor(row: Row): MenuItem[] {
       if (name) items.push({ label: `Go to ${name}`, run: () => open(null, { kind: 'artist', key: name, label: name }) });
     }
     const paths = selectedPaths();
-    items.push('line', { heading: paths.length > 1 ? `Add ${songs(paths.length)} to` : 'Add to' });
-    for (const d of playlists()) {
-      if (d.id !== view && !d.original?.readOnly) items.push({ label: d.name, run: () => void addToPlaylist(d.id, paths) });
-    }
-    items.push({ label: 'New playlist…', run: () => void newPlaylist(paths) });
+    items.push('line', ...addItems(paths));
   }
   const playlist = openPlaylist();
   if (playlist && !playlist.original?.readOnly) {
+    const position = Number(row.key);
+    const likely = track ? [] : candidates(row.fallback, library?.tracks ?? []).slice(0, 8);
+    if (likely.length) {
+      items.push({ heading: 'Replace with' });
+      for (const match of likely) {
+        items.push({ label: match.path, run: () => replace(playlist, new Map([[position, match.path]])) });
+      }
+    }
     if (items.length) items.push('line');
     items.push({ label: 'Remove from playlist', run: removeSelected });
   }
