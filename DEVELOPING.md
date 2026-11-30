@@ -60,3 +60,9 @@ Once all three builds pass, the installers appear on a new release named after t
 ## Updates
 
 `electron-updater` reads `latest.yml` (and `latest-linux.yml`) from the newest GitHub release, so those and the `.blockmap` files must stay among the release files. macOS builds are not signed, so they only link to the download page.
+
+## Smart playlists
+
+`src/main/listener.ts` runs the model in a utility process; `src/main/smart.ts` decides what it hears and when. A description and a song are both 512 numbers, compared by dot product. The model revision is pinned. Changing the model or how clips are chosen needs a new `MODEL` string in `src/core/sounds.ts`, so that old results are heard again.
+
+Installers leave out the other systems' ONNX binaries (see `build` in package.json). onnxruntime-node ships none for Intel Macs.

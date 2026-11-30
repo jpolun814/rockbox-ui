@@ -29,6 +29,7 @@
 
     <h2>Player</h2>
     <button class="nav" data-page="listening" data-icon="listening">Listening</button>
+    <button class="nav" data-page="smart" data-icon="smart">Smart playlist</button>
     <button class="nav" data-page="duplicates" data-icon="duplicates">Duplicates</button>
     <button class="nav" data-page="backup" data-icon="backup">Backup</button>
     <button class="nav" data-page="themes" data-icon="themes">Themes</button>
@@ -94,6 +95,39 @@
     </div>
     <div id="grid" hidden></div>
     <div id="dupes" hidden></div>
+    <div id="smart" hidden>
+      <div id="smart-start" hidden>
+        <h2>Describe what you want to hear</h2>
+        <p>Type something like "mellow acoustic, rainy evening" and get songs from your card that sound like it. The app has to listen to your music first, which it does in the background.</p>
+        <button class="primary" id="smart-on">Turn on…</button>
+        <p id="smart-unavailable" hidden>Smart playlists are not available on Intel Macs.</p>
+      </div>
+      <div id="smart-main" hidden>
+        <form id="smart-form">
+          <input id="smart-text" type="text" maxlength="300" placeholder="Describe what you want to hear" aria-label="Description">
+          <button class="primary" id="smart-find">Find songs</button>
+        </form>
+        <div id="smart-examples">
+          <button type="button" class="quiet">mellow acoustic, rainy evening</button>
+          <button type="button" class="quiet">upbeat funk with horns</button>
+          <button type="button" class="quiet">big emotional piano ballad</button>
+        </div>
+        <p id="smart-problem" role="alert"></p>
+        <div class="smart-state">
+          <p id="smart-status" role="status"></p>
+          <button class="quiet" id="smart-pause"></button>
+          <progress id="smart-progress" value="0" aria-label="Songs heard"></progress>
+        </div>
+        <section id="smart-results" hidden>
+          <header>
+            <h2 id="smart-title"></h2>
+            <button id="smart-play">Play</button>
+            <button id="smart-save">Save as playlist</button>
+          </header>
+          <ol id="smart-songs"></ol>
+        </section>
+      </div>
+    </div>
     <div id="backup" hidden>
       <h2 id="backup-title"></h2>
       <p id="backup-text"></p>

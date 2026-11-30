@@ -358,3 +358,26 @@ main { position: relative; }
 #backup-failed { padding-left: 18px; color: var(--warn); overflow-wrap: anywhere; user-select: text; }
 
 #update { flex: none; margin-top: 8px; border-color: var(--accent); color: var(--accent); font-weight: 600; }
+
+/* Smart playlist */
+#smart { flex: 1; overflow: auto; padding: 20px 16px; border-top: 1px solid var(--line); }
+#smart > * { max-width: 680px; }
+#smart h2 { margin: 0 0 6px; font-size: 20px; }
+#smart-start p { max-width: 520px; color: var(--muted); }
+#smart-form { display: flex; gap: 8px; }
+#smart-form input { flex: 1; min-width: 0; padding: 9px 12px; font-size: 15px; }
+#smart-examples { display: flex; flex-wrap: wrap; gap: 4px; margin: 6px 0 0; }
+#smart-problem { color: var(--warn); }
+#smart-problem:empty { display: none; }
+.smart-state { display: flex; flex-wrap: wrap; align-items: center; column-gap: 8px; margin: 12px 0; color: var(--muted); }
+.smart-state p { flex: 1; min-width: 220px; margin: 0; }
+.smart-state progress { width: 100%; height: 6px; margin-top: 6px; }
+#smart-results header { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 20px 0 8px; padding: 0; }
+#smart-results h2 { flex: 1; min-width: 200px; margin: 0; }
+#smart-songs { margin: 0; padding: 0; list-style: none; }
+#smart-songs button { display: flex; align-items: center; gap: 10px; width: 100%; padding: 5px 6px; border: 0; background: none; text-align: left; }
+#smart-songs button:hover { background: var(--hover); }
+#smart-songs .cover { width: 40px; height: 40px; }
+#smart-songs button > span { min-width: 0; }
+#smart-songs button span span, #smart-songs small { display: block; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+#smart-songs small { color: var(--muted); }

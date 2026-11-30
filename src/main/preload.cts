@@ -10,6 +10,14 @@ const api: CardApi = {
     ipcRenderer.on('update:state', (_event, state: Parameters<typeof listener>[0]) => listener(state));
   },
   takeUpdate: () => ipcRenderer.invoke('update:take'),
+  smartState: () => ipcRenderer.invoke('smart:state'),
+  onSmart: (listener) => {
+    ipcRenderer.on('smart:changed', (_event, state: Parameters<typeof listener>[0]) => listener(state));
+  },
+  turnOnSmart: () => ipcRenderer.invoke('smart:on'),
+  pauseSmart: (paused) => ipcRenderer.invoke('smart:pause', paused),
+  playingSmart: (playing) => ipcRenderer.send('smart:playing', playing),
+  searchSmart: (text, count) => ipcRenderer.invoke('smart:search', text, count),
   getState: () => ipcRenderer.invoke('card:get'),
   onState: (listener) => {
     ipcRenderer.on('card:state', (_event, state: CardState) => listener(state));

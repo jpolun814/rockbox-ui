@@ -118,6 +118,16 @@ Play counts and ratings belong to each file, so those of a removed copy are not 
 
 Different recordings or releases of a song are not treated as duplicates. For formats other than FLAC and MP3, only identical files are found.
 
+## Smart playlists
+
+**Smart playlist** finds songs that sound like a description, such as "mellow acoustic, rainy evening". It uses the [LAION CLAP](https://github.com/LAION-AI/CLAP) sound model, which runs on your computer.
+
+- It is off until you turn it on. The model (about 205 MB) is then downloaded once from huggingface.co. Your music is not sent anywhere.
+- The app listens to your songs in the background: ten seconds from the middle of every song first, then four more places in each. You can search as soon as some have been heard.
+- It waits while the computer is on battery, and during a backup or duplicate check. It slows down while you play music in the app.
+- What was heard is saved in `.rockbox/rockbox-ui-sounds.bin` on the card, so it is done once. Your music files are not changed.
+- It reads FLAC and MP3, and is not available on Intel Macs.
+
 ## Backup
 
 **Backup** copies everything on the card (music, playlists, play counts, ratings, themes and settings) to a folder you choose on your computer or another drive. Later backups copy only what is new or changed, and each copy is checked against the card.

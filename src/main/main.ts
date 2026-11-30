@@ -1,4 +1,4 @@
-import { app, BrowserWindow, dialog, ipcMain, Menu, protocol, shell } from 'electron';
+import { app, BrowserWindow, dialog, ipcMain, Menu, powerMonitor, protocol, shell } from 'electron';
 import { mkdir, readFile, stat, statfs, writeFile } from 'node:fs/promises';
 import { basename, extname, isAbsolute, join, relative } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -17,6 +17,7 @@ import type { Design } from '../shared/theme.js';
 import type { BackupState, CardState, DuplicateChoice, ImportedEntry, PlaylistChange, SaveResult } from '../shared/types.js';
 import { coverFor, forgetCovers } from './art.js';
 import { serveAudio } from './serve-audio.js';
+import { Smart } from './smart.js';
 import { takeUpdate, updateState, watchForUpdates } from './update.js';
 
 const here = fileURLToPath(new URL('.', import.meta.url));
@@ -37,6 +38,18 @@ let unsaved = false;
 /** Reading the whole card, or letting go of it: no time for anything else. */
 let scanning = false;
 let ejecting = false;
+
+const smart = new Smart({
+  card: () => (state.kind === 'ready' ? state.library : null),
+  busy: () =>
+    ejecting ? 'for the card to be ejected'
+    : backingUp ? 'for the backup to finish'
+    : scanning ? 'for the duplicate check to finish'
+    : powerMonitor.isOnBatteryPower() ? 'for the computer to be plugged in'
+    : null,
+  mayWrite: () => !backingUp,
+  changed: (next) => window?.webContents.send('smart:changed', next),
+});
 
 function publish(next: CardState): void {
   state = next;
@@ -59,6 +72,7 @@ async function load(root: string): Promise<void> {
       }
     });
     publish({ kind: 'ready', library });
+    smart.start();
     await readPlays(root, join(app.getPath('userData'), 'listening', 'playback-log.txt')).catch(() => {});
   } catch (error) {
     publish({ kind: 'error', message: `Could not read ${root}: ${(error as Error).message}` });
@@ -180,6 +194,7 @@ async function ejectCard(): Promise<string | null> {
   ejecting = true;
   try {
     await rating;
+    await smart.stop();
     await eject(state.library.root);
     forgetCovers();
     publish({ kind: 'none', ejected: true });
@@ -188,6 +203,8 @@ async function ejectCard(): Promise<string | null> {
     return (error as Error).message;
   } finally {
     ejecting = false;
+    // Carries on if the card would not leave.
+    smart.start();
   }
 }
 
@@ -388,10 +405,35 @@ function busy(): string | null {
   return null;
 }
 
+async function turnOnSmart(): Promise<void> {
+  const root = connected();
+  if (!(await canSave(root))) throw new Error('Saving to this card is switched off.');
+  const answer = await dialog.showMessageBox(window!, {
+    message: 'Turn on smart playlists?',
+    detail: 'A sound model of about 205 MB is downloaded once from huggingface.co. It runs on this computer; '
+      + 'your music is not sent anywhere.\n\nYour songs are then listened to in the background, which takes a '
+      + 'while the first time. What was heard is saved in one file in the .rockbox folder on the card.',
+    buttons: ['Turn on', 'Cancel'],
+    defaultId: 0,
+    cancelId: 1,
+  });
+  if (answer.response === 0) await smart.turnOn();
+}
+
 function registerHandlers(): void {
+  ipcMain.on('smart:playing', (_event, playing: boolean) => {
+    smart.playing = !!playing;
+  });
+  ipcMain.handle('smart:state', () => smart.state());
+  ipcMain.handle('smart:on', () => turnOnSmart());
+  ipcMain.handle('smart:pause', (_event, paused: boolean) => smart.setPaused(paused));
+  ipcMain.handle('smart:search', (_event, text: string, count: number) => smart.search(String(text).slice(0, 300), count));
   ipcMain.handle('update:get', () => updateState());
   ipcMain.handle('update:take', async () => {
     await rating;
+    // What has been heard goes on the card before the app closes to install.
+    const installing = updateState().kind === 'ready' && !busy();
+    if (installing) await smart.stop();
     return takeUpdate(busy);
   });
   ipcMain.handle('backup:state', () => backupState());
@@ -516,6 +558,17 @@ if (!app.requestSingleInstanceLock()) {
     window?.focus();
   });
   app.on('window-all-closed', () => app.quit());
+  // Saves what was heard, then quits.
+  let saved = false;
+  app.on('before-quit', (event) => {
+    if (saved || !smart.active) return smart.close();
+    event.preventDefault();
+    void smart.stop().catch(() => {}).finally(() => {
+      saved = true;
+      smart.close();
+      app.quit();
+    });
+  });
   // Not awaited: Electron cannot become ready until this module has finished loading.
   void app.whenReady().then(() => {
     // macOS expects its app menu, and takes copy, paste and quit shortcuts from the menu.

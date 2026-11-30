@@ -168,7 +168,35 @@ export type UpdateState =
   | { kind: 'downloading'; version: string; percent: number }
   | { kind: 'ready'; version: string };
 
+/** How far listening for smart playlists has got. */
+export interface SmartState {
+  /** false where the sound model cannot run. */
+  available: boolean;
+  on: boolean;
+  /** Percent of the model fetched, while it is being fetched. */
+  download: number | null;
+  total: number;
+  once: number;
+  twice: number;
+  /** Songs that cannot be listened to. */
+  unheard: number;
+  paused: boolean;
+  /** What listening is waiting for, such as "for the backup to finish". */
+  waiting: string | null;
+  working: boolean;
+  problem: string;
+}
+
 export interface CardApi {
+  smartState(): Promise<SmartState>;
+  onSmart(listener: (state: SmartState) => void): void;
+  /** Asks first, as it downloads the model. */
+  turnOnSmart(): Promise<void>;
+  pauseSmart(paused: boolean): Promise<void>;
+  /** Paths of the songs that best fit a description. */
+  /** Listening eases off while a song is playing. */
+  playingSmart(playing: boolean): void;
+  searchSmart(text: string, count: number): Promise<string[]>;
   getUpdate(): Promise<UpdateState>;
   onUpdate(listener: (state: UpdateState) => void): void;
   /** Downloads, installs or opens the download page; resolves with any problem to show. */

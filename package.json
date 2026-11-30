@@ -14,7 +14,10 @@
     "dist": "npm run build && electron-builder --publish never"
   },
   "dependencies": {
+    "@huggingface/transformers": "^4.3.2",
+    "@wasm-audio-decoders/flac": "^0.2.12",
     "electron-updater": "^6.8.11",
+    "mpg123-decoder": "^1.0.3",
     "music-metadata": "^13.0.3"
   },
   "devDependencies": {
@@ -29,7 +32,12 @@
     "files": [
       "dist/**/*",
       "!dist/test",
-      "package.json"
+      "package.json",
+      "!node_modules/onnxruntime-web/**",
+      "!node_modules/@huggingface/transformers/dist/*.web*",
+      "!node_modules/@huggingface/transformers/dist/*.map",
+      "!node_modules/onnxruntime-node/bin/**",
+      "node_modules/onnxruntime-node/bin/napi-v6/${platform}/${arch}/**"
     ],
     "directories": {
       "output": "release",

@@ -18,6 +18,7 @@ import { Listening } from './listening.js';
 import { showInfo } from './info.js';
 import { showMenu, showMenuUnder, type MenuItem } from './menu.js';
 import { Player, showArt } from './player.js';
+import { Smart } from './smart.js';
 import { prefs, remember } from './prefs.js';
 
 declare global {
@@ -36,7 +37,7 @@ interface Row {
   repeated: boolean;
 }
 
-type Section = 'songs' | 'recent' | 'albums' | 'artists' | 'genres' | 'years' | 'duplicates' | 'themes' | 'listening' | 'backup';
+type Section = 'songs' | 'recent' | 'albums' | 'artists' | 'genres' | 'years' | 'duplicates' | 'themes' | 'listening' | 'backup' | 'smart';
 
 type Page =
   | { name: Section }
@@ -47,7 +48,7 @@ type Page =
 const SECTIONS: Record<Section, string> = {
   songs: 'Songs', recent: 'Recently added', albums: 'Albums', artists: 'Artists',
   genres: 'Genres', years: 'Years', duplicates: 'Duplicates', themes: 'Themes',
-  listening: 'Listening', backup: 'Backup',
+  listening: 'Listening', backup: 'Backup', smart: 'Smart playlist',
 };
 const GRIDS: Partial<Record<Section, GroupKind>> = { albums: 'album', artists: 'artist', genres: 'genre', years: 'year' };
 const SONGS = 'application/x-rockbox-songs';
@@ -151,7 +152,13 @@ const onThemes = () => page.name === 'themes';
 const onListening = () => page.name === 'listening';
 const onBackup = () => page.name === 'backup';
 /** Pages that are neither a list of songs nor a grid of groups. */
-const ownPage = () => onDuplicates() || onThemes() || onListening() || onBackup();
+const onSmart = () => page.name === 'smart';
+const ownPage = () => onDuplicates() || onThemes() || onListening() || onBackup() || onSmart();
+const smart = new Smart({
+  library: () => library,
+  play: (list, index) => player.play(list, index),
+  newPlaylist: (name, paths) => madePlaylist(name, paths),
+});
 const backup = new Backup({ library: () => library });
 
 const listening = new Listening({
@@ -162,14 +169,7 @@ const listening = new Listening({
     const key = kind === 'album' ? albumKey(track) : name;
     open({ name: 'group', kind, key, label: name });
   },
-  newPlaylist: (name, paths) => {
-    if (!library) return;
-    let unused = name;
-    for (let n = 2; nameProblem(unused, takenNames()) && n < 100; n++) unused = `${name} ${n}`;
-    const id = `new:${++newCount}`;
-    edit({ id, original: null, name: unused, entries: addSongs([], paths, linePrefix(library.playlists)), deleted: false });
-    open({ name: 'playlist', id });
-  },
+  newPlaylist: (name, paths) => madePlaylist(name, paths),
   turnOnLogging: async () => {
     const result = await window.card.turnOnLogging();
     if (result.kind === 'failed') tell(`Not turned on: ${result.message}`);
@@ -531,6 +531,8 @@ function renderRows(): void {
   const words = search.value.toLowerCase().split(/\s+/).filter(Boolean);
   const kind = gridKind();
   const table = !!library && !kind && !ownPage();
+  byId('smart').hidden = !library || !onSmart();
+  if (library && onSmart()) void smart.show();
   byId('backup').hidden = !library || !onBackup();
   if (library && onBackup()) void backup.show();
   byId('listening').hidden = !library || !onListening();
@@ -649,7 +651,7 @@ function renderHeader(): void {
   if (!library) return say();
   if (onDuplicates()) return say(duplicates.summary());
   if (onThemes()) return say('Make your own look for the player');
-  if (onBackup()) return say();
+  if (onBackup() || onSmart()) return say();
   // The listening page fills in its own line once it has read the log.
   if (onListening()) return say();
   if (kind) return say(several(groups(kind).length, kind));
@@ -933,6 +935,16 @@ const columnMenu = (): MenuItem[] => [
 
 const takenNames = (except?: string) => playlists().filter((d) => d.id !== except).map((d) => d.name);
 
+/** A playlist the app has filled, under the name asked for or the nearest free one. */
+function madePlaylist(name: string, paths: string[]): void {
+  if (!library) return;
+  let unused = name;
+  for (let n = 2; nameProblem(unused, takenNames()) && n < 100; n++) unused = `${name} ${n}`;
+  const id = `new:${++newCount}`;
+  edit({ id, original: null, name: unused, entries: addSongs([], paths, linePrefix(library.playlists)), deleted: false });
+  open({ name: 'playlist', id });
+}
+
 async function newPlaylist(paths: string[] = []): Promise<void> {
   if (!library) return;
   const name = await askName('Name of the new playlist', '', 'Create', (v) => nameProblem(v, takenNames()));
@@ -1088,8 +1100,12 @@ async function ejectCard(): Promise<void> {
 }
 
 function showState(state: CardState): void {
-  if (state.kind !== 'ready') listening.forget();
-    backup.forget();
+  if (state.kind !== 'ready') {
+    listening.forget();
+    smart.forget();
+  }
+  // Whatever changed on the card, the backup may now lack it.
+  backup.forget();
   if (state.kind === 'ready') {
     if (draftRoot !== state.library.root) {
       forgetEdits();
