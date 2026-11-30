@@ -17,6 +17,7 @@ import type { Design } from '../shared/theme.js';
 import type { BackupState, CardState, DuplicateChoice, ImportedEntry, PlaylistChange, SaveResult } from '../shared/types.js';
 import { coverFor, forgetCovers } from './art.js';
 import { serveAudio } from './serve-audio.js';
+import { takeUpdate, updateState, watchForUpdates } from './update.js';
 
 const here = fileURLToPath(new URL('.', import.meta.url));
 // Lets tests (and anyone without the player handy) point the app at a folder.
@@ -379,7 +380,20 @@ async function startBackup() {
   }
 }
 
+/** Why now is a bad moment to close the app and install a new one. */
+function busy(): string | null {
+  if (unsaved) return 'Save or discard your playlist changes first.';
+  if (backingUp) return 'Wait for the backup to finish, or stop it first.';
+  if (ejecting || scanning) return 'Wait for the card to be finished with first.';
+  return null;
+}
+
 function registerHandlers(): void {
+  ipcMain.handle('update:get', () => updateState());
+  ipcMain.handle('update:take', async () => {
+    await rating;
+    return takeUpdate(busy);
+  });
   ipcMain.handle('backup:state', () => backupState());
   ipcMain.handle('backup:choose', () => chooseBackup());
   ipcMain.handle('backup:run', () => startBackup());
@@ -511,5 +525,6 @@ if (!app.requestSingleInstanceLock()) {
     registerHandlers();
     createWindow();
     void watchCard();
+    watchForUpdates((update) => window?.webContents.send('update:state', update));
   });
 }

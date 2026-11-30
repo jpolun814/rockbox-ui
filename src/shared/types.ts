@@ -160,7 +160,19 @@ export interface BackupState {
   problem: string | null;
 }
 
+/** A newer version of the app, if there is one. */
+export type UpdateState =
+  | { kind: 'none' }
+  /** `manual` where the app cannot replace itself, and it has to be downloaded by hand. */
+  | { kind: 'available'; version: string; manual: boolean }
+  | { kind: 'downloading'; version: string; percent: number }
+  | { kind: 'ready'; version: string };
+
 export interface CardApi {
+  getUpdate(): Promise<UpdateState>;
+  onUpdate(listener: (state: UpdateState) => void): void;
+  /** Downloads, installs or opens the download page; resolves with any problem to show. */
+  takeUpdate(): Promise<string | null>;
   getState(): Promise<CardState>;
   onState(listener: (state: CardState) => void): void;
   chooseFolder(): Promise<void>;

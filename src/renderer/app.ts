@@ -7,7 +7,7 @@ import {
   removeAt, removeRepeats, repeatPositions, toChange, type Draft,
 } from '../shared/edit.js';
 import { candidates, repairs, replaceAt } from '../shared/repair.js';
-import type { CardApi, CardState, Library, Track } from '../shared/types.js';
+import type { CardApi, CardState, Library, Track, UpdateState } from '../shared/types.js';
 import { askName, choose } from './ask.js';
 import { Backup } from './backup.js';
 import { COLUMNS, stars, title as titleColumn, type Column } from './columns.js';
@@ -1197,6 +1197,23 @@ on('discard', async () => {
   render();
 });
 on('save', () => void save());
+
+function showUpdate(update: UpdateState): void {
+  const button = byId<HTMLButtonElement>('update');
+  button.hidden = update.kind === 'none';
+  if (update.kind === 'none') return;
+  button.disabled = update.kind === 'downloading';
+  button.textContent =
+    update.kind === 'available' ? (update.manual ? `Get version ${update.version}` : `Update to ${update.version}`)
+    : update.kind === 'downloading' ? `Downloading, ${Math.round(update.percent)}%`
+    : 'Restart to update';
+}
+window.card.onUpdate(showUpdate);
+void window.card.getUpdate().then(showUpdate);
+on('update', async () => {
+  const problem = await window.card.takeUpdate();
+  if (problem) await choose(problem, ['OK']);
+});
 
 const albumOrderSelect = byId<HTMLSelectElement>('album-order');
 albumOrderSelect.value = prefs.albumOrder;

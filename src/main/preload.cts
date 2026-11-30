@@ -5,6 +5,11 @@ import type { CardApi, CardState } from '../shared/types.js' with { 'resolution-
 const { contextBridge, ipcRenderer } = electron;
 
 const api: CardApi = {
+  getUpdate: () => ipcRenderer.invoke('update:get'),
+  onUpdate: (listener) => {
+    ipcRenderer.on('update:state', (_event, state: Parameters<typeof listener>[0]) => listener(state));
+  },
+  takeUpdate: () => ipcRenderer.invoke('update:take'),
   getState: () => ipcRenderer.invoke('card:get'),
   onState: (listener) => {
     ipcRenderer.on('card:state', (_event, state: CardState) => listener(state));

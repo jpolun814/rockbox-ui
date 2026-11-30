@@ -356,3 +356,5 @@ main { position: relative; }
 #backup-where strong { display: block; overflow-wrap: anywhere; user-select: text; }
 .backup-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 16px; }
 #backup-failed { padding-left: 18px; color: var(--warn); overflow-wrap: anywhere; user-select: text; }
+
+#update { flex: none; margin-top: 8px; border-color: var(--accent); color: var(--accent); font-weight: 600; }

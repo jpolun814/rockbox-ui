@@ -56,3 +56,7 @@ Once all three builds pass, the installers appear on a new release named after t
 ## Backup
 
 `src/core/backup.ts` only reads the card. In the backup folder it never deletes or writes over a file: a changed one is moved to "Earlier versions" before the new copy takes its place, and each copy is read back and compared first. The one thing it removes is its own unfinished `.part-of-backup` file.
+
+## Updates
+
+`electron-updater` reads `latest.yml` (and `latest-linux.yml`) from the newest GitHub release, so those and the `.blockmap` files must stay among the release files. macOS builds are not signed, so they only link to the download page.

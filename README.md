@@ -10,6 +10,8 @@ Tested with **Rockbox 4.0** on a HiFiWalker H2. Other versions and players have 
 
 ## Install
 
+When a newer version is released, an **Update** button appears at the bottom of the sidebar. It downloads the new version and installs it when you restart the app. On a Mac it opens the download page instead. To find out about new versions, the app asks GitHub when it starts and every few hours; nothing about you or your music is sent.
+
 Download the file for your computer from the project's **Releases** page.
 
 | Computer | File |

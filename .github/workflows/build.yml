@@ -41,6 +41,8 @@ jobs:
             release/*.exe
             release/*.dmg
             release/*.AppImage
+            release/latest*.yml
+            release/*.blockmap
           if-no-files-found: error
 
   release:
