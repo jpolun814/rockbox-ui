@@ -9,6 +9,7 @@ import {
 import { candidates, repairs, replaceAt } from '../shared/repair.js';
 import type { CardApi, CardState, Library, Track } from '../shared/types.js';
 import { askName, choose } from './ask.js';
+import { Backup } from './backup.js';
 import { COLUMNS, stars, title as titleColumn, type Column } from './columns.js';
 import { Designer } from './designer.js';
 import { Duplicates } from './duplicates.js';
@@ -35,7 +36,7 @@ interface Row {
   repeated: boolean;
 }
 
-type Section = 'songs' | 'recent' | 'albums' | 'artists' | 'genres' | 'years' | 'duplicates' | 'themes' | 'listening';
+type Section = 'songs' | 'recent' | 'albums' | 'artists' | 'genres' | 'years' | 'duplicates' | 'themes' | 'listening' | 'backup';
 
 type Page =
   | { name: Section }
@@ -46,7 +47,7 @@ type Page =
 const SECTIONS: Record<Section, string> = {
   songs: 'Songs', recent: 'Recently added', albums: 'Albums', artists: 'Artists',
   genres: 'Genres', years: 'Years', duplicates: 'Duplicates', themes: 'Themes',
-  listening: 'Listening',
+  listening: 'Listening', backup: 'Backup',
 };
 const GRIDS: Partial<Record<Section, GroupKind>> = { albums: 'album', artists: 'artist', genres: 'genre', years: 'year' };
 const SONGS = 'application/x-rockbox-songs';
@@ -148,8 +149,10 @@ const gridKind = (): GroupKind | undefined => (page.name in GRIDS ? GRIDS[page.n
 const onDuplicates = () => page.name === 'duplicates';
 const onThemes = () => page.name === 'themes';
 const onListening = () => page.name === 'listening';
+const onBackup = () => page.name === 'backup';
 /** Pages that are neither a list of songs nor a grid of groups. */
-const ownPage = () => onDuplicates() || onThemes() || onListening();
+const ownPage = () => onDuplicates() || onThemes() || onListening() || onBackup();
+const backup = new Backup({ library: () => library });
 
 const listening = new Listening({
   library: () => library,
@@ -528,6 +531,8 @@ function renderRows(): void {
   const words = search.value.toLowerCase().split(/\s+/).filter(Boolean);
   const kind = gridKind();
   const table = !!library && !kind && !ownPage();
+  byId('backup').hidden = !library || !onBackup();
+  if (library && onBackup()) void backup.show();
   byId('listening').hidden = !library || !onListening();
   if (library && onListening()) void listening.show();
   byId('themes').hidden = !library || !onThemes();
@@ -644,6 +649,7 @@ function renderHeader(): void {
   if (!library) return say();
   if (onDuplicates()) return say(duplicates.summary());
   if (onThemes()) return say('Make your own look for the player');
+  if (onBackup()) return say();
   // The listening page fills in its own line once it has read the log.
   if (onListening()) return say();
   if (kind) return say(several(groups(kind).length, kind));
@@ -1083,6 +1089,7 @@ async function ejectCard(): Promise<void> {
 
 function showState(state: CardState): void {
   if (state.kind !== 'ready') listening.forget();
+    backup.forget();
   if (state.kind === 'ready') {
     if (draftRoot !== state.library.root) {
       forgetEdits();
@@ -1125,6 +1132,7 @@ for (const button of document.querySelectorAll<HTMLButtonElement>('.nav[data-pag
   button.addEventListener('click', () => {
     const name = button.dataset.page as Section;
     if (name === 'duplicates') notice = '';
+    if (name === 'backup') backup.forget();
     open({ name });
     if (name === 'duplicates') void duplicates.check(() => window.card.findDuplicates());
   });

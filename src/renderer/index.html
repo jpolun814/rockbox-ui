@@ -30,6 +30,7 @@
     <h2>Player</h2>
     <button class="nav" data-page="listening" data-icon="listening">Listening</button>
     <button class="nav" data-page="duplicates" data-icon="duplicates">Duplicates</button>
+    <button class="nav" data-page="backup" data-icon="backup">Backup</button>
     <button class="nav" data-page="themes" data-icon="themes">Themes</button>
 
     <div class="heading-row">
@@ -92,6 +93,20 @@
     </div>
     <div id="grid" hidden></div>
     <div id="dupes" hidden></div>
+    <div id="backup" hidden>
+      <h2 id="backup-title"></h2>
+      <p id="backup-text"></p>
+      <progress id="backup-progress" value="0" aria-label="Backup progress" hidden></progress>
+      <p id="backup-where">Backup folder: <strong id="backup-folder"></strong></p>
+      <div class="backup-actions">
+        <button class="primary" id="backup-start">Back up now</button>
+        <button id="backup-stop">Stop</button>
+        <button id="backup-choose"></button>
+        <button id="backup-open">Open backup</button>
+      </div>
+      <p id="backup-outcome" role="status"></p>
+      <ul id="backup-failed"></ul>
+    </div>
     <div id="listening" hidden>
       <div class="listen-tools">
         <div class="tabs" role="tablist" aria-label="Listening">

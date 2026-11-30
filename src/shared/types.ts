@@ -148,6 +148,18 @@ export type CardState =
   | { kind: 'ready'; library: Library }
   | { kind: 'error'; message: string };
 
+export interface BackupState {
+  /** Where the backup goes, once a folder has been chosen. */
+  folder: string | null;
+  /** When a backup last finished, in milliseconds. */
+  last: number | null;
+  /** Files the backup lacks or holds an older copy of. */
+  files: number;
+  bytes: number;
+  /** Why the folder cannot be looked at, such as its drive being unplugged. */
+  problem: string | null;
+}
+
 export interface CardApi {
   getState(): Promise<CardState>;
   onState(listener: (state: CardState) => void): void;
@@ -175,6 +187,13 @@ export interface CardApi {
   turnOnLogging(): Promise<SaveResult>;
   /** Every play in the log, including ones seen on earlier connections. */
   plays(): Promise<Play[]>;
+  backupState(): Promise<BackupState>;
+  /** Asks for the folder; false if cancelled. */
+  chooseBackup(): Promise<boolean>;
+  runBackup(): Promise<{ copied: number; failed: string[]; cancelled: boolean }>;
+  cancelBackup(): Promise<void>;
+  openBackup(): Promise<void>;
+  onBackupProgress(listener: (done: number, total: number, path: string) => void): void;
   /** The card's themes, and its fonts with their heights. */
   themes(): Promise<{ themes: CardTheme[]; fonts: FontHeights }>;
   themeFont(file: string): Promise<Uint8Array>;

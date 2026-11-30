@@ -26,6 +26,14 @@ const api: CardApi = {
   turnOnRecording: () => ipcRenderer.invoke('history:record'),
   turnOnLogging: () => ipcRenderer.invoke('history:log'),
   plays: () => ipcRenderer.invoke('history:plays'),
+  backupState: () => ipcRenderer.invoke('backup:state'),
+  chooseBackup: () => ipcRenderer.invoke('backup:choose'),
+  runBackup: () => ipcRenderer.invoke('backup:run'),
+  cancelBackup: () => ipcRenderer.invoke('backup:cancel'),
+  openBackup: () => ipcRenderer.invoke('backup:open'),
+  onBackupProgress: (listener) => {
+    ipcRenderer.on('backup:progress', (_event, done: number, total: number, path: string) => listener(done, total, path));
+  },
   themes: () => ipcRenderer.invoke('theme:list'),
   themeFont: (file) => ipcRenderer.invoke('theme:font', file),
   openTheme: (name) => ipcRenderer.invoke('theme:open', name),

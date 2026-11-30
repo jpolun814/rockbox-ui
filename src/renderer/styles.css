@@ -344,3 +344,15 @@ main { position: relative; }
 
 .dupe-wait { max-width: 420px; margin: 56px auto; text-align: center; color: var(--muted); }
 .dupe-wait progress { width: 100%; }
+
+/* Backup */
+#backup { flex: 1; overflow: auto; padding: 24px 16px; border-top: 1px solid var(--line); }
+#backup > * { max-width: 560px; }
+#backup h2 { margin: 0 0 4px; font-size: 20px; }
+#backup p { margin: 0 0 14px; }
+#backup-text { color: var(--muted); overflow-wrap: anywhere; }
+#backup-text:empty, #backup-outcome:empty { display: none; }
+#backup progress { display: block; width: 100%; margin-bottom: 16px; }
+#backup-where strong { display: block; overflow-wrap: anywhere; user-select: text; }
+.backup-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 16px; }
+#backup-failed { padding-left: 18px; color: var(--warn); overflow-wrap: anywhere; user-select: text; }

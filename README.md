@@ -116,6 +116,12 @@ Play counts and ratings belong to each file, so those of a removed copy are not 
 
 Different recordings or releases of a song are not treated as duplicates. For formats other than FLAC and MP3, only identical files are found.
 
+## Backup
+
+**Backup** copies everything on the card (music, playlists, play counts, ratings, themes and settings) to a folder you choose on your computer or another drive. Later backups copy only what is new or changed, and each copy is checked against the card.
+
+The card is only read. Nothing in the backup is ever deleted: songs you remove from the card stay in it, and when a file changes, the older copy is moved to **Earlier versions**. The **Card** folder inside the backup has the same layout as your card.
+
 ## Themes
 
 **Themes** lets you design your own look for the player.

@@ -1,7 +1,8 @@
-import { app, BrowserWindow, dialog, ipcMain, Menu, protocol } from 'electron';
-import { readFile, stat, statfs, writeFile } from 'node:fs/promises';
+import { app, BrowserWindow, dialog, ipcMain, Menu, protocol, shell } from 'electron';
+import { mkdir, readFile, stat, statfs, writeFile } from 'node:fs/promises';
 import { basename, extname, isAbsolute, join, relative } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { backupFolder, planBackup, runBackup } from '../core/backup.js';
 import { findDuplicates } from '../core/duplicates.js';
 import { eject } from '../core/eject.js';
 import { findCard, isCard } from '../core/find-card.js';
@@ -13,7 +14,7 @@ import { canSave, savePlaylists } from '../core/save.js';
 import { bitmap, cardFonts, cardThemes, fontBytes, nameState, openTheme, saveTheme } from '../core/theme.js';
 import { decodePlaylist, exportText, matchEntries } from '../core/transfer.js';
 import type { Design } from '../shared/theme.js';
-import type { CardState, DuplicateChoice, ImportedEntry, PlaylistChange, SaveResult } from '../shared/types.js';
+import type { BackupState, CardState, DuplicateChoice, ImportedEntry, PlaylistChange, SaveResult } from '../shared/types.js';
 import { coverFor, forgetCovers } from './art.js';
 import { serveAudio } from './serve-audio.js';
 
@@ -174,6 +175,7 @@ async function remove(choices: DuplicateChoice[]): Promise<SaveResult> {
 async function ejectCard(): Promise<string | null> {
   if (state.kind !== 'ready' || ejecting) return 'The card is not connected.';
   if (scanning) return 'Wait for the duplicate check to finish.';
+  if (backingUp) return 'Wait for the backup to finish, or stop it first.';
   ejecting = true;
   try {
     await rating;
@@ -309,7 +311,83 @@ async function switchOn(setting: keyof typeof SWITCHES): Promise<SaveResult> {
   }
 }
 
+/** Where this computer keeps its backup, and when it last finished. */
+const backupNote = () => join(app.getPath('userData'), 'backup.json');
+const readNote = async (): Promise<{ folder: string | null; last: number | null }> =>
+  readFile(backupNote(), 'utf8').then(JSON.parse).catch(() => ({ folder: null, last: null }));
+let backingUp: AbortController | null = null;
+
+async function backupState(): Promise<BackupState> {
+  const root = connected();
+  const { folder, last } = await readNote();
+  const state: BackupState = { folder, last, files: 0, bytes: 0, problem: null };
+  if (!folder) return state;
+  try {
+    // A folder that has gone is more likely an unplugged drive than a wish to start over.
+    if (last) await stat(folder);
+    const plan = await planBackup(root, folder);
+    return { ...state, files: plan.files.length, bytes: plan.bytes };
+  } catch (error) {
+    return { ...state, problem: (error as NodeJS.ErrnoException).code === 'ENOENT'
+      ? 'Connect the drive it is on, or choose another folder.' : (error as Error).message };
+  }
+}
+
+async function chooseBackup(): Promise<boolean> {
+  const root = connected();
+  const result = await dialog.showOpenDialog(window!, {
+    title: 'Choose where to keep the backup',
+    defaultPath: app.getPath('documents'),
+    properties: ['openDirectory', 'createDirectory'],
+  });
+  const picked = result.filePaths[0];
+  if (result.canceled || !picked) return false;
+  const folder = await backupFolder(root, picked);
+  await writeFile(backupNote(), JSON.stringify({ folder, last: null }), 'utf8');
+  return true;
+}
+
+async function startBackup() {
+  const root = connected();
+  const { folder, last } = await readNote();
+  if (!folder) throw new Error('Choose a folder first.');
+  if (backingUp) throw new Error('A backup is already running.');
+  backingUp = new AbortController();
+  try {
+    // One made before must still be there; a new one is made now.
+    if (last) await stat(folder);
+    else await mkdir(folder, { recursive: true });
+    // Checked again, as the folder may have been moved onto the card since it was chosen.
+    await backupFolder(root, folder);
+    const plan = await planBackup(root, folder);
+    let reported = 0;
+    const result = await runBackup(root, folder, plan, {
+      stamp: new Date().toISOString().replace(/[:.]/g, '-'),
+      signal: backingUp.signal,
+      progress: (done, total, path) => {
+        if (Date.now() - reported < 150) return;
+        reported = Date.now();
+        window?.webContents.send('backup:progress', done, total, path);
+      },
+    });
+    if (!result.cancelled && !result.failed.length) {
+      await writeFile(backupNote(), JSON.stringify({ folder, last: Date.now() }), 'utf8');
+    }
+    return result;
+  } finally {
+    backingUp = null;
+  }
+}
+
 function registerHandlers(): void {
+  ipcMain.handle('backup:state', () => backupState());
+  ipcMain.handle('backup:choose', () => chooseBackup());
+  ipcMain.handle('backup:run', () => startBackup());
+  ipcMain.handle('backup:cancel', () => backingUp?.abort());
+  ipcMain.handle('backup:open', async () => {
+    const { folder } = await readNote();
+    if (folder) await shell.openPath(folder);
+  });
   ipcMain.handle('history:rate', (_event, paths: string[], value: number) => rate(paths, value));
   ipcMain.handle('history:record', () => switchOn(RECORDING));
   ipcMain.handle('history:log', () => switchOn(LOGGING));
