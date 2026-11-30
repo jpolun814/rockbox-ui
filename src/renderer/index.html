@@ -101,7 +101,8 @@
     <div id="dupes" hidden></div>
     <div id="listening" hidden>
       <div class="listen-tools">
-        <button class="toggle" data-view="songs" aria-pressed="true">Songs</button>
+        <button class="toggle" data-view="overview" aria-pressed="true">Overview</button>
+        <button class="toggle" data-view="songs" aria-pressed="false">Songs</button>
         <button class="toggle" data-view="artists" aria-pressed="false">Artists</button>
         <button class="toggle" data-view="albums" aria-pressed="false">Albums</button>
         <button class="toggle" data-view="genres" aria-pressed="false">Genres</button>
@@ -115,6 +116,22 @@
         <button id="listen-log-on">Turn it on for me</button>
       </div>
       <div id="listen-body" tabindex="0">
+        <div id="listen-overview">
+          <section>
+            <header><h2>Albums</h2><button class="quiet" data-all="albums">See all</button></header>
+            <div id="listen-albums"></div>
+          </section>
+          <div class="listen-pair">
+            <section>
+              <header><h2>Songs</h2><button class="quiet" data-all="songs">See all</button></header>
+              <ol id="listen-songs"></ol>
+            </section>
+            <section>
+              <header><h2>Artists</h2><button class="quiet" data-all="artists">See all</button></header>
+              <ol id="listen-artists" class="round"></ol>
+            </section>
+          </div>
+        </div>
         <table>
           <colgroup id="listen-cols"></colgroup>
           <thead><tr id="listen-head"></tr></thead>

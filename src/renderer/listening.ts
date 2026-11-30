@@ -41,7 +41,7 @@ function element<K extends keyof HTMLElementTagNameMap>(tag: K, text = '', class
   return made;
 }
 
-type View = 'songs' | 'artists' | 'albums' | 'genres' | 'when';
+type View = 'overview' | 'songs' | 'artists' | 'albums' | 'genres' | 'when';
 
 interface Item {
   /** What goes in each column after the cover. */
@@ -54,7 +54,7 @@ interface Item {
 export class Listening {
   private plays: Play[] = [];
   private period = ALL;
-  private view: View = 'songs';
+  private view: View = 'overview';
   private items: Item[] = [];
   /** The card the log was read from. */
   private from = '';
@@ -67,9 +67,9 @@ export class Listening {
       this.period = (event.target as HTMLSelectElement).value;
       this.render();
     };
-    for (const button of document.querySelectorAll<HTMLButtonElement>('.listen-tools [data-view]')) {
+    for (const button of document.querySelectorAll<HTMLButtonElement>('.listen-tools [data-view], #listen-overview [data-all]')) {
       button.onclick = () => {
-        this.view = button.dataset.view as View;
+        this.view = (button.dataset.view ?? button.dataset.all) as View;
         byId('listen-body').scrollTop = 0;
         this.render();
       };
@@ -167,21 +167,66 @@ export class Listening {
       : 'The player has no database yet. On the player, choose Settings, General Settings, Database, Initialize Now.';
     const when = this.view === 'when' && this.period !== ALL && songs.length > 0;
     byId('listen-when').hidden = !when;
-    byId('listen-body').querySelector('table')!.hidden = this.view === 'when' || !songs.length;
+    const overview = this.view === 'overview';
+    byId('listen-overview').hidden = !overview || !songs.length;
+    byId('listen-body').querySelector('table')!.hidden = overview || this.view === 'when' || !songs.length;
 
     const playlist = byId<HTMLButtonElement>('listen-playlist');
     const count = Math.min(50, songs.length);
-    playlist.hidden = this.view !== 'songs' || !count;
+    playlist.hidden = (this.view !== 'songs' && !overview) || !count;
     playlist.title = `A playlist of the ${count} most played`;
     playlist.onclick = () => this.host.newPlaylist(
       this.period === ALL ? 'Most played' : `Most played ${periodName(this.period)}`,
       songs.slice(0, count).map((s) => s.track.path));
 
     if (when) this.habits(habits(lines));
+    else if (this.view === 'overview') this.overview(songs);
     else if (this.view !== 'when') this.table(this.view, songs);
   }
 
-  private table(view: Exclude<View, 'when'>, songs: Tally[]): void {
+  /** The most played, led by what they look like. */
+  private overview(songs: Tally[]): void {
+    const albums = rank(songs, (t) => (t.album ? [{ key: `${t.albumArtist}\n${t.album}`, name: t.album }] : []));
+    const artists = rank(songs, (t) => (t.artist ? [{ key: t.artist, name: t.artist }] : []));
+    const cover = (track: Track, large = false) => {
+      const art = element('img', '', 'cover');
+      art.alt = '';
+      art.loading = 'lazy';
+      showArt(art, track.path, large);
+      return art;
+    };
+    const button = (title: string, open: () => void) => {
+      const made = element('button');
+      made.type = 'button';
+      made.title = title;
+      made.onclick = open;
+      return made;
+    };
+    byId('listen-albums').replaceChildren(...albums.slice(0, 9).map((album) => {
+      const plays = several(album.plays, 'play');
+      const tile = button(`${album.name}\n${album.track.albumArtist}\n${plays}`,
+        () => this.host.openGroup('album', album.track, album.name));
+      tile.append(cover(album.track, true), element('span', album.name), element('small', album.track.albumArtist), element('small', plays));
+      return tile;
+    }));
+    const line = (track: Track, name: string, detail: string, value: string, open: () => void) => {
+      const made = button(`${name}\n${detail}`, open);
+      const words = element('span', '', 'words');
+      words.append(element('span', name), element('small', detail));
+      made.append(cover(track), words, element('small', value, 'value'));
+      const item = element('li');
+      item.append(made);
+      return item;
+    };
+    const queue = songs.slice(0, 200).map((s) => s.track);
+    byId('listen-songs').replaceChildren(...songs.slice(0, 8).map((song, index) =>
+      line(song.track, song.track.title, song.track.artist, several(song.plays, 'play'), () => this.host.play(queue, index))));
+    byId('listen-artists').replaceChildren(...artists.slice(0, 8).map((artist) =>
+      line(artist.track, artist.name, several(artist.plays, 'play'), length(artist.listened),
+        () => this.host.openGroup('artist', artist.track, artist.name))));
+  }
+
+  private table(view: Exclude<View, 'when' | 'overview'>, songs: Tally[]): void {
     const grouped = (kind: 'artist' | 'album' | 'genre', cells: (e: Ranked) => string[]): Item[] =>
       rank(songs, (t) =>
         kind === 'genre' ? t.genres.map((g) => ({ key: g, name: g }))

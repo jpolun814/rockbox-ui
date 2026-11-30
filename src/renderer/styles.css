@@ -279,3 +279,35 @@ td.plays, th.plays, td.listened, th.listened { text-align: right; font-variant-n
 .plot .track i { display: block; width: 100%; max-width: 20px; border-radius: 3px 3px 0 0; background: var(--accent); }
 .plot small { height: 18px; color: var(--muted); font-size: 11px; white-space: nowrap; text-align: center; }
 #listen-facts { color: var(--muted); }
+
+/* The overview: the album played most is the biggest thing on the page. */
+#listen-overview { container-type: inline-size; max-width: 1080px; padding: 4px 16px 24px; }
+#listen-overview header { display: flex; align-items: baseline; justify-content: space-between; margin: 14px 0 8px; padding: 0; }
+#listen-overview h2 { margin: 0; font-size: 17px; }
+#listen-albums { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); align-items: start; gap: 14px 12px; }
+#listen-albums button { display: flex; flex-direction: column; min-width: 0; padding: 0; border: 0; background: none; text-align: left; }
+#listen-albums button:hover:not(:disabled) { background: none; }
+#listen-albums button:hover .cover { filter: brightness(1.08); box-shadow: 0 6px 18px rgb(0 0 0 / 0.22); }
+#listen-albums .cover { width: 100%; height: auto; aspect-ratio: 1; margin-bottom: 6px; border-radius: 6px; }
+#listen-albums span, #listen-albums small { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+#listen-albums span { font-weight: 600; }
+#listen-albums small { color: var(--muted); }
+#listen-albums small:last-child { display: none; }
+#listen-albums button:first-child { grid-area: span 2 / span 2; }
+#listen-albums button:first-child span { font-size: 20px; line-height: 1.25; }
+#listen-albums button:first-child small { display: block; font-size: 14px; }
+.listen-pair { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); column-gap: 32px; margin-top: 10px; }
+.listen-pair ol { margin: 0; padding: 0; list-style: none; }
+.listen-pair li button { display: flex; align-items: center; gap: 10px; width: 100%; padding: 5px 6px; border: 0; background: none; text-align: left; }
+.listen-pair li button:hover:not(:disabled) { background: var(--hover); }
+.listen-pair li .cover { width: 40px; height: 40px; }
+.listen-pair .round .cover { border-radius: 50%; }
+.listen-pair .words { flex: 1; min-width: 0; }
+.listen-pair .words span, .listen-pair .words small { display: block; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.listen-pair small { color: var(--muted); }
+.listen-pair .value { white-space: nowrap; font-variant-numeric: tabular-nums; }
+@container (max-width: 760px) {
+  #listen-albums { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+  #listen-albums button:nth-child(n + 6) { display: none; }
+  .listen-pair { grid-template-columns: minmax(0, 1fr); }
+}
