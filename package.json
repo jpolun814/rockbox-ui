@@ -37,7 +37,8 @@
       "!node_modules/@huggingface/transformers/dist/*.web*",
       "!node_modules/@huggingface/transformers/dist/*.map",
       "!node_modules/onnxruntime-node/bin/**",
-      "node_modules/onnxruntime-node/bin/napi-v6/${platform}/${arch}/**"
+      "node_modules/onnxruntime-node/bin/napi-v6/${platform}/${arch}/**",
+      "!node_modules/onnxruntime-node/bin/**/*{cuda,tensorrt}*"
     ],
     "directories": {
       "output": "release",
