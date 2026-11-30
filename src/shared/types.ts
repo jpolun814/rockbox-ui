@@ -22,7 +22,18 @@ export interface ImportedEntry {
   path: string | null;
 }
 
+/** What the player's database remembers about a song. */
+export interface History {
+  plays: number;
+  /** 0 to 10, as the player shows it; 0 is none. */
+  rating: number;
+  /** How many songs have been played since this one last was; null if never. */
+  playsSince: number | null;
+}
+
 export interface Track {
+  /** Absent when the song is not in the player's database. */
+  history?: History;
   genres: string[];
   year: number | null;
   composer: string;
@@ -120,6 +131,10 @@ export interface Library {
   canRemove: boolean;
   /** True when the card is a drive that can be ejected. */
   canEject: boolean;
+  /** True when the player has a database, where play counts and ratings are kept. */
+  hasDatabase: boolean;
+  /** True when the player is set to record plays. */
+  recording: boolean;
 }
 
 export type CardState =
@@ -147,6 +162,10 @@ export interface CardApi {
   exportPlaylist(name: string, entries: ImportedEntry[]): Promise<string | null>;
   /** Asks for a playlist file; null if cancelled. */
   importPlaylist(): Promise<{ name: string; entries: ImportedEntry[] } | null>;
+  /** Rates songs, 0 to 10, in the player's database. */
+  rate(paths: string[], rating: number): Promise<SaveResult>;
+  /** Has the player record plays from its next start. */
+  turnOnRecording(): Promise<SaveResult>;
   /** The card's themes, and its fonts with their heights. */
   themes(): Promise<{ themes: CardTheme[]; fonts: FontHeights }>;
   themeFont(file: string): Promise<Uint8Array>;

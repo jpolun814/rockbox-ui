@@ -51,6 +51,23 @@ The card and its free space are shown at the top left. If you change files on th
 
 The app remembers your volume, shuffle, repeat, columns and where you were.
 
+## Play counts and ratings
+
+The app shows how often your player has played each song, and lets you rate songs.
+
+- The **Plays** and **Rating** columns are on to begin with. **Columns** also offers **Last played**.
+- Click the stars to rate a song, to the nearest half star. Click the same rating again to remove it. To rate several, select them, right-click and choose **Rate…**.
+- Five stars are Rockbox's ratings of 0 to 10, so two and a half stars is 5 on the player.
+- A rating is saved to the card as soon as you click.
+
+These are kept in the player's database, not in your music files. For them to work:
+
+- The player needs its database: **Settings**, **General Settings**, **Database**, **Initialize Now** (only the first time).
+- **Gather Runtime Data**, in the same menu, must be on to count plays. If it is off, the app says so and can turn it on, from the player's next start. It does that with a line in `.rockbox/fixed.cfg`; delete the line to control the setting on the player again.
+- Songs added since the database was last updated have no counts or stars until you choose **Update Now** on the player.
+
+Only plays on the player are counted. The player remembers the order songs were played in, not the dates. **Initialize Now** clears counts and ratings, so use **Update Now** for new music.
+
 ## Playlists
 
 - Click **New** beside **Playlists** to make one.
@@ -86,6 +103,8 @@ On a Mac, use Cmd where this says Ctrl.
 
 **Duplicates** finds songs stored on the card more than once, even if their tags or artwork differ. Choose which copy to keep, then remove the extras. Playlists are updated to use the copy you kept.
 
+Play counts and ratings belong to each file, so those of a removed copy are not carried over to the one you keep.
+
 Different recordings or releases of a song are not treated as duplicates. For formats other than FLAC and MP3, only identical files are found.
 
 ## Themes
@@ -106,6 +125,7 @@ The designer is for 320 by 240 colour screens. The preview uses your player's fo
 
 - The app works on the card. It never changes or deletes the music stored on your computer.
 - Removing duplicates deletes files from the card for good. It lists them and asks first, and one copy of each song is kept.
+- Before your first rating, the player's database is copied to `database-backups` in the same place as the playlist backups below.
 - Before playlists are changed, the old versions are copied to your computer:
   - Windows: `%APPDATA%\rockbox-ui\playlist-backups`
   - Mac: `~/Library/Application Support/rockbox-ui/playlist-backups`

@@ -1,6 +1,6 @@
 /** Everything known about one song. */
 import type { Track } from '../shared/types.js';
-import { added, quality } from './columns.js';
+import { added, lastPlayed, quality, stars } from './columns.js';
 import { clock, showArt } from './player.js';
 
 const byId = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
@@ -24,6 +24,9 @@ export function showInfo(track: Track): void {
     ['Bit rate', track.bitrate ? `${Math.round(track.bitrate / 1000)} kbps` : ''],
     ['Size', `${(track.size / 1e6).toFixed(1)} MB`],
     ['Added', added(track)],
+    ['Plays', track.history ? String(track.history.plays) : ''],
+    ['Last played', lastPlayed(track)],
+    ['Rating', track.history ? stars(track.history.rating) : ''],
     ['File', track.path],
   ];
   byId('info-title').textContent = track.title;

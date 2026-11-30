@@ -25,6 +25,10 @@ Electron and TypeScript. Needs Node.js 26. Electron was chosen to run on Windows
 
 Themes are written only to `.rockbox/themes` and `.rockbox/wps`, and never over a theme without the app's marker and `design.json`.
 
+## Play counts and ratings
+
+`src/core/history.ts` reads Rockbox's database (`database_idx.tcd` and `database_4.tcd`; layout from `apps/tagcache.c` in Rockbox 4.0). It writes only two numbers in a song's entry, the rating and the "changed" flag, in place, as Rockbox does itself. Rockbox's own "Import Modifications" is no use for this: it skips songs that already have recorded plays.
+
 ## Running
 
 - `npm install`, then `npm start`.

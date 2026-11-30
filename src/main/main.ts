@@ -5,6 +5,7 @@ import { fileURLToPath } from 'node:url';
 import { findDuplicates } from '../core/duplicates.js';
 import { eject } from '../core/eject.js';
 import { findCard, isCard } from '../core/find-card.js';
+import { setRating, turnOnRecording } from '../core/history.js';
 import { knownPaths, readLibrary, readPlaylists } from '../core/library.js';
 import { canRemove, planRemoval, removeDuplicates } from '../core/remove.js';
 import { canSave, savePlaylists } from '../core/save.js';
@@ -173,6 +174,7 @@ async function ejectCard(): Promise<string | null> {
   if (scanning) return 'Wait for the duplicate check to finish.';
   ejecting = true;
   try {
+    await rating;
     await eject(state.library.root);
     forgetCovers();
     publish({ kind: 'none', ejected: true });
@@ -249,7 +251,58 @@ async function writeTheme(design: Design, picture: Uint8Array | null): Promise<S
   }
 }
 
+/** One at a time: ratings can be clicked faster than the card writes. */
+let rating = Promise.resolve();
+/** Where the database as it was before this run's first rating is kept, for each card. */
+const databaseBackups = new Map<string, string>();
+
+async function rate(paths: string[], value: number): Promise<SaveResult> {
+  const write = async (): Promise<SaveResult> => {
+    if (state.kind !== 'ready' || ejecting) return { kind: 'failed', message: 'The card is not connected.' };
+    const { library } = state;
+    if (!(await canSave(library.root))) return { kind: 'failed', message: 'Saving to this card is switched off.' };
+    const backup = databaseBackups.get(library.root)
+      ?? join(app.getPath('userData'), 'database-backups', new Date().toISOString().replace(/[:.]/g, '-'));
+    databaseBackups.set(library.root, backup);
+    try {
+      await setRating(library.root, paths, value, backup);
+    } catch (error) {
+      return { kind: 'failed', message: (error as Error).message };
+    }
+    // Kept up to date for when the screens ask again.
+    const rated = new Set(paths);
+    for (const track of library.tracks) if (rated.has(track.path) && track.history) track.history.rating = value;
+    return { kind: 'saved', backup };
+  };
+  const result = rating.then(write);
+  rating = result.then(() => {}, () => {});
+  return result;
+}
+
+async function startRecording(): Promise<SaveResult> {
+  try {
+    const root = connected();
+    if (!(await canSave(root))) return { kind: 'failed', message: 'Saving to this card is switched off.' };
+    const answer = await dialog.showMessageBox(window!, {
+      message: 'Have the player count plays and keep ratings?',
+      detail: 'This turns on "Gather Runtime Data" from the next time the player starts, '
+        + 'by adding a line to .rockbox/fixed.cfg on the card. It stays on until that line is removed.',
+      buttons: ['Turn on', 'Cancel'],
+      defaultId: 0,
+      cancelId: 1,
+    });
+    if (answer.response !== 0) return { kind: 'cancelled' };
+    await turnOnRecording(root);
+    if (state.kind === 'ready') publish({ kind: 'ready', library: { ...state.library, recording: true } });
+    return { kind: 'saved', backup: null };
+  } catch (error) {
+    return { kind: 'failed', message: (error as Error).message };
+  }
+}
+
 function registerHandlers(): void {
+  ipcMain.handle('history:rate', (_event, paths: string[], value: number) => rate(paths, value));
+  ipcMain.handle('history:record', () => startRecording());
   ipcMain.handle('theme:list', async () => {
     const root = connected();
     return { themes: await cardThemes(root), fonts: await cardFonts(root) };

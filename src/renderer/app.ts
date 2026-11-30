@@ -9,7 +9,7 @@ import {
 import { candidates, repairs, replaceAt } from '../shared/repair.js';
 import type { CardApi, CardState, Library, Track } from '../shared/types.js';
 import { askName, choose } from './ask.js';
-import { COLUMNS, title as titleColumn, type Column } from './columns.js';
+import { COLUMNS, stars, title as titleColumn, type Column } from './columns.js';
 import { Designer } from './designer.js';
 import { Duplicates } from './duplicates.js';
 import { drawIcons, icon } from './icons.js';
@@ -80,6 +80,10 @@ let draftRoot = '';
 let newCount = 0;
 let notice = '';
 let saving = false;
+/** The notice about play counts has been closed. */
+let quietHistory = false;
+/** Recording was turned on just now, and the player has yet to restart. */
+let restartNeeded = false;
 
 const number = new Intl.NumberFormat();
 const several = (n: number, word: string) => `${number.format(n)} ${n === 1 ? word : `${word}s`}`;
@@ -216,7 +220,7 @@ function columns(): Column[] {
   if (page.name === 'recent') chosen.add('added');
   if (page.name === 'group' && page.kind === 'album') chosen.delete('album');
   if (page.name === 'group' && page.kind === 'year') chosen.delete('year');
-  return COLUMNS.filter((c) => chosen.has(c.id));
+  return COLUMNS.filter((c) => chosen.has(c.id) && (!c.history || library?.hasDatabase));
 }
 
 /** Every line of an album would show the same picture, which the heading already has. */
@@ -258,7 +262,9 @@ function renderHead(): void {
     if (sort?.column === column) th.setAttribute('aria-sort', sort.direction === 1 ? 'ascending' : 'descending');
     // Up, then down, then back to the list's own order.
     const press = () => {
-      sort = sort?.column !== column ? { column, direction: 1 } : sort.direction === 1 ? { column, direction: -1 } : null;
+      const first = column.downFirst ? -1 : 1;
+      sort = sort?.column !== column ? { column, direction: first }
+        : sort.direction === first ? { column, direction: first === 1 ? -1 : 1 } : null;
       renderRows();
     };
     th.onclick = press;
@@ -308,8 +314,65 @@ function rowElement(row: Row, index: number, list: Column[], covers: boolean): H
   button.title = 'More';
   button.setAttribute('aria-label', `More for ${row.track?.title ?? row.fallback}`);
   more.append(button);
-  tr.append(name, ...list.map((c) => cell(row.track ? c.text(row.track) : '', c.id)), more);
+  const cells = list.map((c) => {
+    if (c.id === 'rating' && row.track?.history) return ratingCell(row.track);
+    return cell(row.track ? c.text(row.track) : '', c.id);
+  });
+  tr.append(name, ...cells, more);
   return tr;
+}
+
+/** Five stars, filled to the rating. Clicking sets it, to the nearest half star. */
+function ratingCell(track: Track): HTMLTableCellElement {
+  const td = element('td', '', 'rating');
+  const control = element('span', '', 'stars');
+  control.setAttribute('role', 'img');
+  td.append(control);
+  paintRating(control, track.history!.rating);
+  return td;
+}
+
+function paintRating(control: HTMLElement, rating: number): void {
+  control.style.setProperty('--filled', `${rating * 10}%`);
+  control.setAttribute('aria-label', stars(rating));
+  control.title = `${stars(rating)}. Click to rate.`;
+}
+
+async function rate(list: readonly Track[], rating: number): Promise<void> {
+  const known = list.filter((t) => t.history);
+  if (!known.length) return;
+  const result = await window.card.rate(known.map((t) => t.path), rating);
+  if (result.kind === 'failed') return tell(`Not rated: ${result.message}`);
+  if (result.kind !== 'saved') return;
+  for (const track of known) track.history!.rating = rating;
+  // Only the stars change, so the list stays where it is, in the order it is.
+  const rated = new Set(known.map((t) => t.path));
+  for (const tr of rowsElement.children as HTMLCollectionOf<HTMLElement>) {
+    const path = shown[Number(tr.dataset.index)]?.track?.path;
+    const control = tr.querySelector<HTMLElement>('.stars');
+    if (path && control && rated.has(path)) paintRating(control, rating);
+  }
+}
+
+const ratingMenu = (list: readonly Track[]): MenuItem[] => [
+  { heading: list.length > 1 ? `Rate ${songs(list.length)}` : 'Rate' },
+  ...[10, 9, 8, 7, 6, 5, 4, 3, 2, 1, 0].map((value) => ({
+    label: stars(value),
+    checked: list.every((t) => t.history?.rating === value),
+    run: () => void rate(list, value),
+  })),
+];
+
+/** Says why there are no play counts, or none being added, and what to do about it. */
+function renderHistoryNote(): void {
+  const text = !library || quietHistory ? ''
+    : !library.hasDatabase ? 'For play counts and ratings, the player needs its database. On the player, choose Settings, General Settings, Database, Initialize Now.'
+    : restartNeeded ? 'Restart the player to start counting plays.'
+    : !library.recording ? 'The player is not counting plays. On the player, choose Settings, General Settings, Database, and turn on Gather Runtime Data.'
+    : '';
+  byId('history-note').hidden = !text || onThemes() || onDuplicates() || !!gridKind();
+  byId('history-text').textContent = text;
+  byId('history-on').hidden = !library?.hasDatabase || !!library.recording || !library.canSave;
 }
 
 /** What to say, and offer, when a list has nothing in it. */
@@ -367,6 +430,7 @@ function renderRows(): void {
   byId('dupes').hidden = !library || !onDuplicates();
   scroller.hidden = !table;
   search.hidden = !library || onDuplicates() || onThemes();
+  renderHistoryNote();
   if (!table) {
     shown = [];
     rowsElement.replaceChildren();
@@ -701,6 +765,12 @@ function rowMenu(index: number): MenuItem[] {
       if (name) items.push({ label: `Go to ${name}`, run: () => open({ name: 'group', kind: 'artist', key: name, label: name }) });
     }
     items.push({ label: 'Song info', run: () => showInfo(track) });
+    const rateable = chosen.filter((t) => t.history);
+    if (rateable.length) {
+      const at = rowsElement.children[index]!.getBoundingClientRect();
+      // Opens once this menu has closed, in its place.
+      items.push({ label: 'Rate…', run: () => setTimeout(() => showMenu(ratingMenu(rateable), at.left + 60, at.bottom)) });
+    }
     items.push('line', ...addItems(chosen));
   }
   const playlist = openPlaylist();
@@ -728,7 +798,7 @@ const playlistMenu = (draft: Draft): MenuItem[] => [
 
 const columnMenu = (): MenuItem[] => [
   { heading: 'Show' },
-  ...COLUMNS.map((column) => ({
+  ...COLUMNS.filter((c) => !c.history || library?.hasDatabase).map((column) => ({
     label: column.label,
     checked: prefs.columns.includes(column.id),
     run: () => {
@@ -905,7 +975,8 @@ function showState(state: CardState): void {
       forgetEdits();
       notice = '';
       trail = [];
-      if (page.name === 'group' || page.name === 'playlist') page = { name: 'songs' };
+if (page.name === 'group' || page.name === 'playlist') page = { name: 'songs' };
+      quietHistory = restartNeeded = false;
       draftRoot = state.library.root;
     }
     if (library?.root !== state.library.root) duplicates.forget();
@@ -988,6 +1059,17 @@ on('remove-repeats', () => {
   if (draft) edit({ ...draft, entries: removeRepeats(draft.entries) });
 });
 on('undo', undo);
+on('history-close', () => {
+  quietHistory = true;
+  renderHistoryNote();
+});
+on('history-on', async () => {
+  const result = await window.card.turnOnRecording();
+  if (result.kind === 'failed') return tell(`Not turned on: ${result.message}`);
+  if (result.kind !== 'saved') return;
+  restartNeeded = true;
+  renderHistoryNote();
+});
 on('discard', async () => {
   if ((await choose('Discard all unsaved playlist changes?', ['Discard changes', 'Cancel'])) !== 0) return;
   forgetEdits();
@@ -1025,6 +1107,15 @@ function menuAt(index: number, x: number, y: number): void {
 rowsElement.addEventListener('click', (event) => {
   const index = rowIndex(event);
   if (index === null) return;
+  const control = (event.target as HTMLElement).closest<HTMLElement>('.stars');
+  const rated = shown[index]!.track;
+  if (control && rated?.history) {
+    const box = control.getBoundingClientRect();
+    const value = Math.max(1, Math.min(10, Math.ceil(((event.clientX - box.left) / box.width) * 10)));
+    // Clicking the rating a song already has takes it away.
+    void rate([rated], value === rated.history.rating ? 0 : value);
+    return;
+  }
   const button = (event.target as HTMLElement).closest('button');
   if (button) {
     const box = button.getBoundingClientRect();
@@ -1051,7 +1142,7 @@ rowsElement.addEventListener('click', (event) => {
 // Playing from a row queues everything on screen, in the order shown.
 rowsElement.addEventListener('dblclick', (event) => {
   const index = rowIndex(event);
-  if (index !== null && !(event.target as HTMLElement).closest('button')) playFrom(index);
+  if (index !== null && !(event.target as HTMLElement).closest('button, .stars')) playFrom(index);
 });
 
 scroller.addEventListener('contextmenu', (event) => {

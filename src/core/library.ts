@@ -4,6 +4,7 @@ import { extname, join, posix } from 'node:path';
 import { parseFile } from 'music-metadata';
 import { isAudio } from '../shared/formats.js';
 import type { Library, Playlist, Track } from '../shared/types.js';
+import { isRecording, readHistory } from './history.js';
 import { pathKey, resolveEntries } from './playlist.js';
 import { canRemove } from './remove.js';
 import { playlistFolder } from './rockbox.js';
@@ -118,10 +119,16 @@ export async function readLibrary(
     }
   };
   await Promise.all(Array.from({ length: 8 }, worker));
+  const history = await readHistory(root);
+  for (const track of tracks) {
+    const remembered = history?.get(pathKey(track.path));
+    if (remembered) track.history = remembered;
+  }
   const folder = await playlistFolder(root);
   const playlists = await readPlaylists(root, folder, knownPaths(paths));
   return {
     root, tracks, playlists, playlistFolder: folder,
     canSave: await canSave(root), canRemove: await canRemove(root), canEject: ejectCommand(root) !== null,
+    hasDatabase: history !== null, recording: await isRecording(root),
   };
 }

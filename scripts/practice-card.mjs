@@ -17,7 +17,7 @@ import { flac, makeFakeCard } from './fake-card.mjs';
 const target = join(process.env.LOCALAPPDATA ?? homedir(), 'rockbox-ui-practice-card');
 
 // Changing this rebuilds practice cards made by earlier versions.
-const MARKER_TEXT = 'Practice card made by rockbox-ui, version 5.\n';
+const MARKER_TEXT = 'Practice card made by rockbox-ui, version 6.\n';
 
 async function build() {
   const write = (path, data) => {
@@ -63,9 +63,13 @@ async function build() {
       await copyFile(join(real, 'Playlists', name), join(target, 'Playlists', name));
     }
     // The player's fonts and themes, which the theme page works with.
+    mkdirSync(join(target, '.rockbox'), { recursive: true });
     for (const kind of ['fonts', 'themes', 'wps']) {
       await cp(join(real, '.rockbox', kind), join(target, '.rockbox', kind), { recursive: true }).catch(() => {});
     }
+    // The player's settings and database, for play counts and ratings.
+    const kept = (await readdir(join(real, '.rockbox'))).filter((n) => n === 'config.cfg' || /^database_(idx|\d+)\.tcd$/.test(n));
+    for (const name of kept) await copyFile(join(real, '.rockbox', name), join(target, '.rockbox', name));
   }
   write(PRACTICE_MARKER, MARKER_TEXT);
 }
