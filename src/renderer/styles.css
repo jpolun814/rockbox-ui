@@ -259,31 +259,23 @@ dialog p { margin: 0 0 10px; white-space: pre-wrap; overflow-wrap: anywhere; }
 #info-list dt { color: var(--muted); }
 #info-list dd { margin: 0; overflow-wrap: anywhere; }
 
-/* Listening */
-#listening { flex: 1; overflow-y: auto; padding: 0 16px 24px; border-top: 1px solid var(--line); }
-#listening[hidden], #listen-body[hidden], #listening [hidden] { display: none; }
-.listen-top { display: flex; align-items: center; gap: 12px; margin-top: 12px; }
-.listen-top p { flex: 1; margin: 0; color: var(--muted); }
-#listen-headline { margin: 20px 0 12px; font-size: 22px; font-weight: 700; }
-#listen-tiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(110px, 1fr)); gap: 8px; }
-#listen-tiles div { padding: 10px 12px; border: 1px solid var(--line); border-radius: 8px; }
-#listen-tiles small { display: block; color: var(--muted); }
-#listen-tiles strong { font-size: 24px; }
-#listening h3 { margin: 22px 0 8px; font-size: 13px; }
-.listen-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); column-gap: 24px; align-items: start; }
-.listen-grid ol { margin: 0 0 8px; padding: 0; list-style: none; }
-.listen-grid li button { display: flex; align-items: center; gap: 10px; width: 100%; padding: 4px 6px; border: 0; background: none; text-align: left; }
-.listen-grid li button:hover { background: var(--hover); }
-.listen-grid .words { flex: 1; min-width: 0; }
-.listen-grid .words span, .listen-grid .words small { display: block; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
-.listen-grid .words small { color: var(--muted); }
-.listen-grid .words i { display: block; height: 4px; margin-top: 3px; border-radius: 0 4px 4px 0; background: var(--accent); }
-.listen-grid b { font-weight: 600; font-variant-numeric: tabular-nums; }
-.plot { display: flex; align-items: stretch; gap: 2px; height: 130px; }
+/* Listening: the song table's look, with totals in place of tags. */
+#listening { display: flex; flex-direction: column; flex: 1; min-height: 0; }
+#listening[hidden], #listening [hidden] { display: none; }
+.listen-tools { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; padding: 0 12px 8px; }
+.listen-tools span { flex: 1; }
+#listen-note { display: flex; align-items: center; gap: 10px; margin: 0 12px 8px; color: var(--muted); }
+#listen-body { flex: 1; overflow: auto; border-top: 1px solid var(--line); }
+#listen-body th { cursor: default; }
+#listen-body tbody tr { cursor: default; }
+col.listened { width: 120px; }
+td.plays, th.plays, td.listened, th.listened { text-align: right; font-variant-numeric: tabular-nums; }
+#listen-empty { text-align: center; color: var(--muted); }
+#listen-when { max-width: 640px; padding: 0 16px 16px; }
+#listen-when h3 { margin: 18px 0 6px; font-size: 13px; font-weight: 600; }
+.plot { display: flex; align-items: stretch; gap: 2px; height: 96px; }
 .plot .column { display: flex; flex: 1; flex-direction: column; min-width: 0; }
-.plot .track { display: flex; flex: 1; flex-direction: column; justify-content: flex-end; align-items: center; min-height: 0; padding-top: 16px; border-bottom: 1px solid var(--line); position: relative; }
-.plot .track i { display: block; width: 100%; max-width: 24px; border-radius: 4px 4px 0 0; background: var(--accent); }
-.plot .track b { position: absolute; top: 0; font-size: 11px; font-weight: 600; }
-.plot .column:hover i { background: color-mix(in srgb, var(--accent) 75%, var(--text)); }
+.plot .track { display: flex; flex: 1; flex-direction: column; justify-content: flex-end; align-items: center; min-height: 0; border-bottom: 1px solid var(--line); }
+.plot .track i { display: block; width: 100%; max-width: 20px; border-radius: 3px 3px 0 0; background: var(--accent); }
 .plot small { height: 18px; color: var(--muted); font-size: 11px; white-space: nowrap; text-align: center; }
-#listen-facts { margin: 20px 0 0; padding-left: 18px; }
+#listen-facts { color: var(--muted); }

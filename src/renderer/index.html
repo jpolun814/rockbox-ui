@@ -100,28 +100,33 @@
     <div id="grid" hidden></div>
     <div id="dupes" hidden></div>
     <div id="listening" hidden>
-      <div class="listen-top">
+      <div class="listen-tools">
+        <button class="toggle" data-view="songs" aria-pressed="true">Songs</button>
+        <button class="toggle" data-view="artists" aria-pressed="false">Artists</button>
+        <button class="toggle" data-view="albums" aria-pressed="false">Albums</button>
+        <button class="toggle" data-view="genres" aria-pressed="false">Genres</button>
+        <button class="toggle" data-view="when" aria-pressed="false">When</button>
+        <span></span>
+        <button id="listen-playlist">Make playlist</button>
         <select id="listen-period" aria-label="Period"></select>
-        <p id="listen-log-note"></p>
-        <button id="listen-log-on" hidden>Turn it on for me</button>
       </div>
-      <p id="listen-problem" role="status"></p>
-      <p id="listen-empty"></p>
-      <div id="listen-body">
-        <p id="listen-headline"></p>
-        <div id="listen-tiles"></div>
-        <div class="listen-grid">
-          <section id="listen-songs"><h3>Top songs</h3><ol></ol><button id="listen-playlist"></button></section>
-          <section id="listen-artists"><h3>Top artists</h3><ol></ol></section>
-          <section id="listen-albums"><h3>Top albums</h3><ol></ol></section>
-          <section id="listen-genres"><h3>Top genres</h3><ol></ol></section>
-        </div>
+      <div id="listen-note" hidden>
+        <span id="listen-note-text"></span>
+        <button id="listen-log-on">Turn it on for me</button>
+      </div>
+      <div id="listen-body" tabindex="0">
+        <table>
+          <colgroup id="listen-cols"></colgroup>
+          <thead><tr id="listen-head"></tr></thead>
+          <tbody id="listen-rows"></tbody>
+        </table>
         <div id="listen-when">
-          <section id="listen-hours"></section>
-          <section id="listen-weekdays"></section>
           <section id="listen-months"></section>
-          <ul id="listen-facts"></ul>
+          <section id="listen-weekdays"></section>
+          <section id="listen-hours"></section>
+          <p id="listen-facts"></p>
         </div>
+        <p id="listen-empty"></p>
       </div>
     </div>
     <div id="themes" hidden>

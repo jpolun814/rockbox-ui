@@ -1,6 +1,6 @@
 /** The listening page: what was played most, and when. */
 import {
-  during, fromDatabase, fromLog, habits, periods, rank, topTallies, type Habits, type Play, type Tally,
+  during, fromDatabase, fromLog, habits, periods, rank, topTallies, type Habits, type Play, type Ranked, type Tally,
 } from '../shared/listening.js';
 import type { Library, Track } from '../shared/types.js';
 import { showArt } from './player.js';
@@ -41,17 +41,21 @@ function element<K extends keyof HTMLElementTagNameMap>(tag: K, text = '', class
   return made;
 }
 
+type View = 'songs' | 'artists' | 'albums' | 'genres' | 'when';
+
 interface Item {
-  name: string;
-  detail: string;
-  plays: number;
+  /** What goes in each column after the cover. */
+  cells: string[];
   track: Track | null;
+  /** A song plays on a double click; anything else opens on a single one. */
   open(): void;
 }
 
 export class Listening {
   private plays: Play[] = [];
   private period = ALL;
+  private view: View = 'songs';
+  private items: Item[] = [];
   /** The card the log was read from. */
   private from = '';
   private reading = false;
@@ -63,12 +67,35 @@ export class Listening {
       this.period = (event.target as HTMLSelectElement).value;
       this.render();
     };
+    for (const button of document.querySelectorAll<HTMLButtonElement>('.listen-tools [data-view]')) {
+      button.onclick = () => {
+        this.view = button.dataset.view as View;
+        byId('listen-body').scrollTop = 0;
+        this.render();
+      };
+    }
     byId('listen-log-on').onclick = async () => {
       if (await this.host.turnOnLogging()) {
         this.restart = true;
         this.render();
       }
     };
+    const item = (event: Event) => {
+      const row = (event.target as HTMLElement).closest<HTMLElement>('tr[data-index]');
+      return row ? this.items[Number(row.dataset.index)] : undefined;
+    };
+    const rows = byId('listen-rows');
+    rows.addEventListener('click', (event) => {
+      if (this.view !== 'songs') item(event)?.open();
+    });
+    rows.addEventListener('dblclick', (event) => {
+      if (this.view === 'songs') item(event)?.open();
+    });
+    rows.addEventListener('keydown', (event) => {
+      if (event.key !== 'Enter') return;
+      event.preventDefault();
+      item(event)?.open();
+    });
   }
 
   /** Reads the log again next time, for a card that has arrived or been rescanned. */
@@ -80,143 +107,152 @@ export class Listening {
   async show(): Promise<void> {
     const root = this.host.library()?.root;
     if (!root || this.reading) return;
+    let problem = '';
     if (this.from !== root) {
       this.reading = true;
       try {
         this.plays = await window.card.plays();
         this.from = root;
-        byId('listen-problem').textContent = '';
       } catch {
         this.plays = [];
-        byId('listen-problem').textContent = 'The play log could not be read.';
+        problem = 'The play log could not be read.';
       } finally {
         this.reading = false;
       }
     }
-    this.render();
+    this.render(problem);
   }
 
-  private render(): void {
+  private render(problem = ''): void {
     const library = this.host.library();
-    if (!library) return;
+    // The log may arrive after the page has been left, whose heading is not ours to write.
+    if (!library || byId('listening').hidden) return;
     const available = [ALL, ...periods(this.plays)];
     if (!available.includes(this.period)) this.period = ALL;
+    // Only the log knows when.
+    if (this.view === 'when' && this.period === ALL) {
+      this.period = available.find((p) => p !== ALL) ?? ALL;
+    }
     const select = byId<HTMLSelectElement>('listen-period');
     select.replaceChildren(...available.map((period) => new Option(periodName(period), period)));
     select.value = this.period;
+    select.hidden = available.length < 2;
+    for (const button of document.querySelectorAll<HTMLButtonElement>('.listen-tools [data-view]')) {
+      button.setAttribute('aria-pressed', String(button.dataset.view === this.view));
+      button.hidden = button.dataset.view === 'when' && available.length < 2;
+    }
+
+    const note = problem
+      || (this.restart ? 'Restart the player to start logging plays.'
+        : !library.logging ? 'To see months and years, turn on Logging on the player, under Settings, Playback Settings.'
+        : !this.plays.length ? 'Months and years appear after you next listen on the player.'
+        : '');
+    byId('listen-note').hidden = !note;
+    byId('listen-note-text').textContent = note;
+    byId('listen-log-on').hidden = !!problem || library.logging || this.restart || !library.canSave;
 
     const byPath = new Map(library.tracks.map((t) => [t.path.normalize('NFC').toLowerCase(), t]));
     const find = (path: string) => byPath.get(path.replace(/^\/(<[^>]*>\/)?/, '').normalize('NFC').toLowerCase());
     const lines = this.period === ALL ? this.plays : during(this.plays, this.period);
     const tallies = this.period === ALL ? fromDatabase(library.tracks) : fromLog(lines, find);
     const songs = topTallies(tallies);
-
-    byId('listen-log-note').textContent =
-      this.restart ? 'Restart the player to start logging plays.'
-      : !library.logging ? 'For months, years and time of day, the player needs to log plays. On the player, choose Settings, Playback Settings, and turn on Logging.'
-      : !this.plays.length ? 'Logging is on. Months, years and time of day appear after you listen on the player and connect it again.'
-      : this.period === ALL ? 'All time comes from the player\'s database. Pick a month or year to see when you listened.'
-      : `From the log, which starts ${date.format(this.plays[0]!.at)}.`;
-    byId('listen-log-on').hidden = library.logging || this.restart || !library.canSave;
-
     const listened = tallies.reduce((sum, t) => sum + t.listened, 0);
     const total = tallies.reduce((sum, t) => sum + t.plays, 0);
-    byId('listen-body').hidden = !songs.length;
+    byId('summary').textContent = songs.length
+      ? `${several(total, 'play')}, ${several(songs.length, 'song')}, ${length(listened)}`
+      : '';
+
     byId('listen-empty').textContent = songs.length ? ''
       : library.hasDatabase ? 'Nothing has been played yet.'
       : 'The player has no database yet. On the player, choose Settings, General Settings, Database, Initialize Now.';
-    if (!songs.length) return;
+    const when = this.view === 'when' && this.period !== ALL && songs.length > 0;
+    byId('listen-when').hidden = !when;
+    byId('listen-body').querySelector('table')!.hidden = this.view === 'when' || !songs.length;
 
-    const artists = rank(tallies.filter((t) => t.plays), (t) => (t.artist ? [{ key: t.artist, name: t.artist }] : []));
-    const albums = rank(tallies.filter((t) => t.plays), (t) =>
-      (t.album ? [{ key: `${t.albumArtist}\n${t.album}`, name: t.album }] : []));
-    const genres = rank(tallies.filter((t) => t.plays), (t) => t.genres.map((g) => ({ key: g, name: g })));
-
-    const when = this.period === ALL ? 'All told' : this.period.length === 4 ? `In ${this.period}` : `In ${periodName(this.period)}`;
-    byId('listen-headline').textContent = `${when}, you listened for ${length(listened)}.${
-      artists[0] ? ` Your top artist was ${artists[0].name}.` : ''}`;
-    byId('listen-tiles').replaceChildren(...[
-      ['Plays', number.format(total)],
-      ['Songs', number.format(songs.length)],
-      ['Artists', number.format(artists.length)],
-      ['Albums', number.format(albums.length)],
-    ].map(([label, value]) => {
-      const tile = element('div');
-      tile.append(element('small', label), element('strong', value));
-      return tile;
-    }));
-
-    this.list('listen-songs', songs.slice(0, 10).map((tally: Tally, index) => ({
-      name: tally.track.title, detail: tally.track.artist, plays: tally.plays, track: tally.track,
-      open: () => this.host.play(songs.map((s) => s.track).slice(0, 50), index),
-    })));
-    const grouped = (kind: 'artist' | 'album' | 'genre', found: typeof artists): Item[] =>
-      found.slice(0, 10).map((entry) => ({
-        name: entry.name,
-        detail: kind === 'album' ? entry.track.albumArtist : length(entry.listened),
-        plays: entry.plays,
-        track: kind === 'genre' ? null : entry.track,
-        open: () => this.host.openGroup(kind, entry.track, entry.name),
-      }));
-    this.list('listen-artists', grouped('artist', artists));
-    this.list('listen-albums', grouped('album', albums));
-    this.list('listen-genres', grouped('genre', genres));
-
-    const top = byId<HTMLButtonElement>('listen-playlist');
+    const playlist = byId<HTMLButtonElement>('listen-playlist');
     const count = Math.min(50, songs.length);
-    top.textContent = `Make a playlist of the top ${count}`;
-    top.onclick = () => this.host.newPlaylist(
+    playlist.hidden = this.view !== 'songs' || !count;
+    playlist.title = `A playlist of the ${count} most played`;
+    playlist.onclick = () => this.host.newPlaylist(
       this.period === ALL ? 'Most played' : `Most played ${periodName(this.period)}`,
       songs.slice(0, count).map((s) => s.track.path));
 
-    this.habits(this.period === ALL ? null : habits(lines));
+    if (when) this.habits(habits(lines));
+    else if (this.view !== 'when') this.table(this.view, songs);
   }
 
-  /** A ranking, each line with a bar against the first. */
-  private list(id: string, items: Item[]): void {
-    byId(id).hidden = !items.length;
-    const most = items[0]?.plays ?? 1;
-    byId(id).querySelector('ol')!.replaceChildren(...items.map((item) => {
-      const line = element('li');
-      const button = element('button');
-      button.type = 'button';
-      button.title = `${item.name}\n${item.detail}\n${several(item.plays, 'play')}`;
-      if (item.track) {
+  private table(view: Exclude<View, 'when'>, songs: Tally[]): void {
+    const grouped = (kind: 'artist' | 'album' | 'genre', cells: (e: Ranked) => string[]): Item[] =>
+      rank(songs, (t) =>
+        kind === 'genre' ? t.genres.map((g) => ({ key: g, name: g }))
+        : kind === 'artist' ? (t.artist ? [{ key: t.artist, name: t.artist }] : [])
+        : t.album ? [{ key: `${t.albumArtist}\n${t.album}`, name: t.album }] : [])
+        .map((entry) => ({
+          cells: [...cells(entry), number.format(entry.plays), length(entry.listened)],
+          track: kind === 'genre' ? null : entry.track,
+          open: () => this.host.openGroup(kind, entry.track, entry.name),
+        }));
+    const heads: Record<typeof view, [string, string][]> = {
+      songs: [['title', 'Title'], ['artist', 'Artist'], ['album', 'Album']],
+      artists: [['title', 'Artist']],
+      albums: [['title', 'Album'], ['artist', 'Album artist']],
+      genres: [['title', 'Genre']],
+    };
+    this.items = (view === 'songs'
+      ? songs.map((tally, index): Item => ({
+        cells: [tally.track.title, tally.track.artist, tally.track.album, number.format(tally.plays), length(tally.listened)],
+        track: tally.track,
+        open: () => this.host.play(songs.slice(0, 200).map((s) => s.track), index),
+      }))
+      : view === 'artists' ? grouped('artist', (e) => [e.name])
+      : view === 'albums' ? grouped('album', (e) => [e.name, e.track.albumArtist])
+      : grouped('genre', (e) => [e.name])
+    ).slice(0, 200);
+
+    const columns: [string, string][] = [...heads[view], ['plays', 'Plays'], ['listened', 'Time listened']];
+    const covers = view !== 'genres';
+    byId('listen-cols').replaceChildren(...[...(covers ? ['art'] : []), ...columns.map(([id]) => id)]
+      .map((id) => element('col', '', id)));
+    byId('listen-head').replaceChildren(
+      ...(covers ? [element('th', '', 'art')] : []),
+      ...columns.map(([id, label]) => element('th', label, id)));
+    byId('listen-rows').replaceChildren(...this.items.map((item, index) => {
+      const row = element('tr');
+      row.dataset.index = String(index);
+      row.tabIndex = 0;
+      if (covers) {
+        const cell = element('td', '', 'art');
         const art = element('img', '', 'cover');
         art.alt = '';
         art.loading = 'lazy';
-        showArt(art, item.track.path);
-        button.append(art);
+        showArt(art, item.track?.path ?? null);
+        cell.append(art);
+        row.append(cell);
       }
-      const words = element('span', '', 'words');
-      const bar = element('i');
-      bar.style.width = `${(item.plays / most) * 100}%`;
-      words.append(element('span', item.name), element('small', item.detail), bar);
-      button.append(words, element('b', number.format(item.plays)));
-      button.onclick = item.open;
-      line.append(button);
-      return line;
+      row.append(...item.cells.map((text, i) => {
+        const cell = element('td', text, columns[i]![0]);
+        cell.title = text;
+        return cell;
+      }));
+      return row;
     }));
   }
 
-  /** When the listening happened. Only the log knows. */
-  private habits(found: Habits | null): void {
-    byId('listen-when').hidden = !found;
-    if (!found) return;
+  /** When the listening happened. */
+  private habits(found: Habits): void {
     // 5 January 2026 is a Monday.
     const day = (i: number) => weekday.format(Date.UTC(2026, 0, 5 + i));
     const clockHour = (i: number) => hour.format(Date.UTC(2026, 0, 1, i));
     const monthLabel = (i: number) => monthName.format(Date.UTC(2026, i, 1));
-    this.chart('listen-hours', 'Time of day', found.hours, clockHour, (i) => (i % 6 === 0 ? clockHour(i) : ''));
-    this.chart('listen-weekdays', 'Day of the week', found.weekdays, day, day);
     byId('listen-months').hidden = this.period.length !== 4;
-    if (this.period.length === 4) this.chart('listen-months', 'Month', found.months, monthLabel, monthLabel);
-
-    byId('listen-facts').replaceChildren(...[
+    if (this.period.length === 4) this.chart('listen-months', 'Plays by month', found.months, monthLabel, monthLabel);
+    this.chart('listen-weekdays', 'Plays by day of the week', found.weekdays, day, day);
+    this.chart('listen-hours', 'Plays by time of day', found.hours, clockHour, (i) => (i % 6 === 0 ? clockHour(i) : ''));
+    byId('listen-facts').textContent = [
       found.streak > 1 && `Longest run: ${found.streak} days in a row.`,
       found.biggest && `Biggest day: ${date.format(Date.parse(`${found.biggest.day}T00:00:00Z`))}, ${length(found.biggest.listened)}.`,
       `Skipped early: ${several(found.skips, 'time')}.`,
-    ].filter((fact): fact is string => !!fact).map((fact) => element('li', fact)));
+    ].filter(Boolean).join(' ');
   }
 
   /** One series of columns, so one colour and no legend; each says its value on hover. */
@@ -224,20 +260,17 @@ export class Listening {
     const most = Math.max(1, ...values);
     const plot = element('div', '', 'plot');
     plot.setAttribute('role', 'img');
-    plot.setAttribute('aria-label', `Plays by ${title.toLowerCase()}: ${
-      values.map((v, i) => `${name(i)} ${v}`).join(', ')}`);
+    plot.setAttribute('aria-label', `${title}: ${values.map((v, i) => `${name(i)} ${v}`).join(', ')}`);
     plot.append(...values.map((value, i) => {
       const column = element('div', '', 'column');
       column.title = `${name(i)}: ${several(value, 'play')}`;
       const track = element('div', '', 'track');
-      // Only the tallest is numbered; the rest are on hover.
-      if (value === most && value > 0) track.append(element('b', number.format(value)));
       const bar = element('i');
       bar.style.height = `${(value / most) * 100}%`;
       track.append(bar);
       column.append(track, element('small', label(i)));
       return column;
     }));
-    byId(id).replaceChildren(element('h3', title), plot);
+    byId(id).replaceChildren(element('h3', `${title}, most ${number.format(Math.max(0, ...values))}`), plot);
   }
 }

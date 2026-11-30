@@ -566,7 +566,8 @@ function renderHeader(): void {
   if (!library) return say();
   if (onDuplicates()) return say(duplicates.summary());
   if (onThemes()) return say('Make your own look for the player');
-  if (onListening()) return say('What you have played on the player');
+  // The listening page fills in its own line once it has read the log.
+  if (onListening()) return say();
   if (kind) return say(several(groups(kind).length, kind));
 
   if (playlist) {
