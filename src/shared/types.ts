@@ -1,5 +1,6 @@
 /** Shapes passed between the file-handling side and the screens. Types only. */
 
+import type { Play } from './listening.js';
 import type { Design, FontHeights } from './theme.js';
 
 /** A theme found on the card. */
@@ -25,6 +26,8 @@ export interface ImportedEntry {
 /** What the player's database remembers about a song. */
 export interface History {
   plays: number;
+  /** Total time it has played, in milliseconds. */
+  listened: number;
   /** 0 to 10, as the player shows it; 0 is none. */
   rating: number;
   /** How many songs have been played since this one last was; null if never. */
@@ -135,6 +138,8 @@ export interface Library {
   hasDatabase: boolean;
   /** True when the player is set to record plays. */
   recording: boolean;
+  /** True when the player is set to keep a log of each play. */
+  logging: boolean;
 }
 
 export type CardState =
@@ -166,6 +171,10 @@ export interface CardApi {
   rate(paths: string[], rating: number): Promise<SaveResult>;
   /** Has the player record plays from its next start. */
   turnOnRecording(): Promise<SaveResult>;
+  /** Has the player log each play from its next start. */
+  turnOnLogging(): Promise<SaveResult>;
+  /** Every play in the log, including ones seen on earlier connections. */
+  plays(): Promise<Play[]>;
   /** The card's themes, and its fonts with their heights. */
   themes(): Promise<{ themes: CardTheme[]; fonts: FontHeights }>;
   themeFont(file: string): Promise<Uint8Array>;

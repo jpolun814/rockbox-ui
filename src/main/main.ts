@@ -5,7 +5,8 @@ import { fileURLToPath } from 'node:url';
 import { findDuplicates } from '../core/duplicates.js';
 import { eject } from '../core/eject.js';
 import { findCard, isCard } from '../core/find-card.js';
-import { setRating, turnOnRecording } from '../core/history.js';
+import { LOGGING, RECORDING, setRating, turnOn } from '../core/history.js';
+import { readPlays } from '../core/playlog.js';
 import { knownPaths, readLibrary, readPlaylists } from '../core/library.js';
 import { canRemove, planRemoval, removeDuplicates } from '../core/remove.js';
 import { canSave, savePlaylists } from '../core/save.js';
@@ -56,6 +57,7 @@ async function load(root: string): Promise<void> {
       }
     });
     publish({ kind: 'ready', library });
+    await readPlays(root, join(app.getPath('userData'), 'listening', 'playback-log.txt')).catch(() => {});
   } catch (error) {
     publish({ kind: 'error', message: `Could not read ${root}: ${(error as Error).message}` });
   } finally {
@@ -279,21 +281,28 @@ async function rate(paths: string[], value: number): Promise<SaveResult> {
   return result;
 }
 
-async function startRecording(): Promise<SaveResult> {
+const SWITCHES = {
+  [RECORDING]: { ask: 'Have the player count plays and keep ratings?', name: 'Gather Runtime Data', done: { recording: true } },
+  [LOGGING]: { ask: 'Have the player log each play?', name: 'Logging', done: { logging: true } },
+};
+
+/** Turns on one of the player's settings, after saying how. */
+async function switchOn(setting: keyof typeof SWITCHES): Promise<SaveResult> {
+  const { ask, name, done } = SWITCHES[setting];
   try {
     const root = connected();
     if (!(await canSave(root))) return { kind: 'failed', message: 'Saving to this card is switched off.' };
     const answer = await dialog.showMessageBox(window!, {
-      message: 'Have the player count plays and keep ratings?',
-      detail: 'This turns on "Gather Runtime Data" from the next time the player starts, '
+      message: ask,
+      detail: `This turns on "${name}" from the next time the player starts, `
         + 'by adding a line to .rockbox/fixed.cfg on the card. It stays on until that line is removed.',
       buttons: ['Turn on', 'Cancel'],
       defaultId: 0,
       cancelId: 1,
     });
     if (answer.response !== 0) return { kind: 'cancelled' };
-    await turnOnRecording(root);
-    if (state.kind === 'ready') publish({ kind: 'ready', library: { ...state.library, recording: true } });
+    await turnOn(root, setting);
+    if (state.kind === 'ready') publish({ kind: 'ready', library: { ...state.library, ...done } });
     return { kind: 'saved', backup: null };
   } catch (error) {
     return { kind: 'failed', message: (error as Error).message };
@@ -302,7 +311,9 @@ async function startRecording(): Promise<SaveResult> {
 
 function registerHandlers(): void {
   ipcMain.handle('history:rate', (_event, paths: string[], value: number) => rate(paths, value));
-  ipcMain.handle('history:record', () => startRecording());
+  ipcMain.handle('history:record', () => switchOn(RECORDING));
+  ipcMain.handle('history:log', () => switchOn(LOGGING));
+  ipcMain.handle('history:plays', () => readPlays(connected(), join(app.getPath('userData'), 'listening', 'playback-log.txt')));
   ipcMain.handle('theme:list', async () => {
     const root = connected();
     return { themes: await cardThemes(root), fonts: await cardFonts(root) };

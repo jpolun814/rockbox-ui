@@ -19,6 +19,7 @@ const ENTRY = (NUMBERS + 1) * 4;
 const FILENAME = 4;
 const PLAYCOUNT = 15;
 const RATING = 16;
+const PLAYTIME = 17;
 const LASTPLAYED = 18;
 const FLAG = NUMBERS;
 const DELETED = 0x1;
@@ -27,7 +28,9 @@ const CHANGED = 0x4;
 
 const MASTER = 'database_idx.tcd';
 const NAMES = 'database_4.tcd';
-const SETTING = 'gather runtime data';
+/** Rockbox's names for the settings that keep play counts, and a log of each play. */
+export const RECORDING = 'gather runtime data';
+export const LOGGING = 'play log';
 
 interface Database {
   data: Buffer;
@@ -83,6 +86,7 @@ export async function readHistory(root: string): Promise<Map<string, History> | 
     const plays = value(at, PLAYCOUNT);
     return [key, {
       plays,
+      listened: Math.max(0, value(at, PLAYTIME)),
       rating: Math.max(0, Math.min(10, value(at, RATING))),
       playsSince: plays > 0 ? Math.max(0, serial - 1 - value(at, LASTPLAYED)) : null,
     }];
@@ -139,22 +143,22 @@ const settingsFile = (root: string, name: string) =>
     throw error;
   });
 
-const LINE = new RegExp(`^${SETTING}:[ \\t]*(\\S+)[ \\t]*\\r?$`, 'gm');
+const line = (setting: string) => new RegExp(`^${setting}:[ \\t]*(\\S+)[ \\t]*\\r?$`, 'gm');
 
-/** Whether Rockbox records plays. Its fixed settings overrule its ordinary ones. */
-export async function isRecording(root: string): Promise<boolean> {
+/** Whether a setting is on. Rockbox's fixed settings overrule its ordinary ones. */
+export async function isOn(root: string, setting: string): Promise<boolean> {
   const text = `${await settingsFile(root, 'config.cfg')}\n${await settingsFile(root, 'fixed.cfg')}`;
-  return [...text.matchAll(LINE)].at(-1)?.[1] === 'on';
+  return [...text.matchAll(line(setting))].at(-1)?.[1] === 'on';
 }
 
 /**
- * Turns recording on from the player's next start. The ordinary settings file is no use
+ * Turns a setting on from the player's next start. The ordinary settings file is no use
  * for this, as a running player writes its own settings over it; fixed.cfg it only reads.
  */
-export async function turnOnRecording(root: string): Promise<void> {
+export async function turnOn(root: string, setting: string): Promise<void> {
   const before = await settingsFile(root, 'fixed.cfg');
-  const kept = before.replace(LINE, '').replace(/\n{2,}/g, '\n').replace(/^\n/, '');
-  const text = `${kept}${kept && !kept.endsWith('\n') ? '\n' : ''}${SETTING}: on\n`;
+  const kept = before.replace(line(setting), '').replace(/\n{2,}/g, '\n').replace(/^\n/, '');
+  const text = `${kept}${kept && !kept.endsWith('\n') ? '\n' : ''}${setting}: on\n`;
   const target = join(root, '.rockbox', 'fixed.cfg');
   const temp = `${target}.rockbox-ui-saving`;
   const handle = await open(temp, 'w');

@@ -13,6 +13,7 @@ import { COLUMNS, stars, title as titleColumn, type Column } from './columns.js'
 import { Designer } from './designer.js';
 import { Duplicates } from './duplicates.js';
 import { drawIcons, icon } from './icons.js';
+import { Listening } from './listening.js';
 import { showInfo } from './info.js';
 import { showMenu, showMenuUnder, type MenuItem } from './menu.js';
 import { Player, showArt } from './player.js';
@@ -34,7 +35,7 @@ interface Row {
   repeated: boolean;
 }
 
-type Section = 'songs' | 'recent' | 'albums' | 'artists' | 'genres' | 'years' | 'duplicates' | 'themes';
+type Section = 'songs' | 'recent' | 'albums' | 'artists' | 'genres' | 'years' | 'duplicates' | 'themes' | 'listening';
 
 type Page =
   | { name: Section }
@@ -45,6 +46,7 @@ type Page =
 const SECTIONS: Record<Section, string> = {
   songs: 'Songs', recent: 'Recently added', albums: 'Albums', artists: 'Artists',
   genres: 'Genres', years: 'Years', duplicates: 'Duplicates', themes: 'Themes',
+  listening: 'Listening',
 };
 const GRIDS: Partial<Record<Section, GroupKind>> = { albums: 'album', artists: 'artist', genres: 'genre', years: 'year' };
 const SONGS = 'application/x-rockbox-songs';
@@ -145,6 +147,32 @@ function forgetEdits(): void {
 const gridKind = (): GroupKind | undefined => (page.name in GRIDS ? GRIDS[page.name as Section] : undefined);
 const onDuplicates = () => page.name === 'duplicates';
 const onThemes = () => page.name === 'themes';
+const onListening = () => page.name === 'listening';
+/** Pages that are neither a list of songs nor a grid of groups. */
+const ownPage = () => onDuplicates() || onThemes() || onListening();
+
+const listening = new Listening({
+  library: () => library,
+  play: (list, at) => player.play(list, at),
+  show: (track) => reveal(track),
+  openGroup: (kind, track, name) => {
+    const key = kind === 'album' ? albumKey(track) : name;
+    open({ name: 'group', kind, key, label: name });
+  },
+  newPlaylist: (name, paths) => {
+    if (!library) return;
+    let unused = name;
+    for (let n = 2; nameProblem(unused, takenNames()) && n < 100; n++) unused = `${name} ${n}`;
+    const id = `new:${++newCount}`;
+    edit({ id, original: null, name: unused, entries: addSongs([], paths, linePrefix(library.playlists)), deleted: false });
+    open({ name: 'playlist', id });
+  },
+  turnOnLogging: async () => {
+    const result = await window.card.turnOnLogging();
+    if (result.kind === 'failed') tell(`Not turned on: ${result.message}`);
+    return result.kind === 'saved';
+  },
+});
 
 const designer = new Designer({
   library: () => library,
@@ -370,7 +398,7 @@ function renderHistoryNote(): void {
     : restartNeeded ? 'Restart the player to start counting plays.'
     : !library.recording ? 'The player is not counting plays. On the player, choose Settings, General Settings, Database, and turn on Gather Runtime Data.'
     : '';
-  byId('history-note').hidden = !text || onThemes() || onDuplicates() || !!gridKind();
+  byId('history-note').hidden = !text || ownPage() || !!gridKind();
   byId('history-text').textContent = text;
   byId('history-on').hidden = !library?.hasDatabase || !!library.recording || !library.canSave;
 }
@@ -423,13 +451,15 @@ function renderGrid(kind: GroupKind, words: string[]): void {
 function renderRows(): void {
   const words = search.value.toLowerCase().split(/\s+/).filter(Boolean);
   const kind = gridKind();
-  const table = !!library && !kind && !onDuplicates() && !onThemes();
+  const table = !!library && !kind && !ownPage();
+  byId('listening').hidden = !library || !onListening();
+  if (library && onListening()) void listening.show();
   byId('themes').hidden = !library || !onThemes();
   if (library && onThemes()) void designer.show();
   byId('grid').hidden = !library || !kind;
   byId('dupes').hidden = !library || !onDuplicates();
   scroller.hidden = !table;
-  search.hidden = !library || onDuplicates() || onThemes();
+  search.hidden = !library || ownPage();
   renderHistoryNote();
   if (!table) {
     shown = [];
@@ -519,7 +549,7 @@ function renderHeader(): void {
   const kind = gridKind();
   search.placeholder = kind ? `Search ${SECTIONS[page.name as Section].toLowerCase()}` : 'Search these songs';
 
-  const rows = library && !kind && !onDuplicates() && !onThemes() ? viewRows() : [];
+  const rows = library && !kind && !ownPage() ? viewRows() : [];
   const list = rows.flatMap((r) => (r.track ? [r.track] : []));
   const pictured = page.name === 'group' && (page.kind === 'album' || page.kind === 'artist') && list.length > 0;
   const hero = byId<HTMLImageElement>('hero');
@@ -536,6 +566,7 @@ function renderHeader(): void {
   if (!library) return say();
   if (onDuplicates()) return say(duplicates.summary());
   if (onThemes()) return say('Make your own look for the player');
+  if (onListening()) return say('What you have played on the player');
   if (kind) return say(several(groups(kind).length, kind));
 
   if (playlist) {
@@ -580,7 +611,7 @@ function renderTools(): void {
   const kind = gridKind();
   const count = selectedRows().length;
   const show = (id: string, visible: boolean) => (byId(id).hidden = !visible);
-  show('tools', !!library && !onDuplicates() && !onThemes() && (!kind || kind === 'album'));
+  show('tools', !!library && !ownPage() && (!kind || kind === 'album'));
   show('order-label', kind === 'album');
   show('columns', !kind);
   show('selection', count > 0);
@@ -970,6 +1001,7 @@ async function ejectCard(): Promise<void> {
 }
 
 function showState(state: CardState): void {
+  if (state.kind !== 'ready') listening.forget();
   if (state.kind === 'ready') {
     if (draftRoot !== state.library.root) {
       forgetEdits();
@@ -1175,6 +1207,7 @@ document.addEventListener('keydown', (event) => {
   if (target.closest('dialog, #menu')) return;
   // The theme page has keys of its own.
   if (onThemes() && !(event.altKey && event.key === 'ArrowLeft')) return designer.key(event);
+  if (onListening() && !(event.altKey && event.key === 'ArrowLeft') && !(event.ctrlKey || event.metaKey)) return;
   const command = event.ctrlKey || event.metaKey;
   const key = event.key.toLowerCase();
   if (command && key === 'f') {

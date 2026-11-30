@@ -68,6 +68,15 @@ These are kept in the player's database, not in your music files. For them to wo
 
 Only plays on the player are counted. The player remembers the order songs were played in, not the dates. **Initialize Now** clears counts and ratings, so use **Update Now** for new music.
 
+## Listening
+
+**Listening** shows your top songs, artists, albums and genres, how long you listened, and a playlist of your most played.
+
+- **All time** comes from the player's database, so it includes plays from before you used the app (see below for what it needs).
+- Months, years, time of day and days in a row come from the player's play log. Turn on **Settings**, **Playback Settings**, **Logging** on the player, or use the button on the page. Only plays from then on are logged.
+- Connect the player now and then. The app keeps its own copy of the log, so older months stay even if the player's log is removed.
+- Dates and times are the player's clock, so check that it is set.
+
 ## Playlists
 
 - Click **New** beside **Playlists** to make one.

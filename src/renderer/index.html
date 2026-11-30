@@ -26,6 +26,9 @@
     <button class="nav" data-page="artists" data-icon="artists">Artists</button>
     <button class="nav" data-page="genres" data-icon="genres">Genres</button>
     <button class="nav" data-page="years" data-icon="years">Years</button>
+
+    <h2>Player</h2>
+    <button class="nav" data-page="listening" data-icon="listening">Listening</button>
     <button class="nav" data-page="duplicates" data-icon="duplicates">Duplicates</button>
     <button class="nav" data-page="themes" data-icon="themes">Themes</button>
 
@@ -96,6 +99,31 @@
     </div>
     <div id="grid" hidden></div>
     <div id="dupes" hidden></div>
+    <div id="listening" hidden>
+      <div class="listen-top">
+        <select id="listen-period" aria-label="Period"></select>
+        <p id="listen-log-note"></p>
+        <button id="listen-log-on" hidden>Turn it on for me</button>
+      </div>
+      <p id="listen-problem" role="status"></p>
+      <p id="listen-empty"></p>
+      <div id="listen-body">
+        <p id="listen-headline"></p>
+        <div id="listen-tiles"></div>
+        <div class="listen-grid">
+          <section id="listen-songs"><h3>Top songs</h3><ol></ol><button id="listen-playlist"></button></section>
+          <section id="listen-artists"><h3>Top artists</h3><ol></ol></section>
+          <section id="listen-albums"><h3>Top albums</h3><ol></ol></section>
+          <section id="listen-genres"><h3>Top genres</h3><ol></ol></section>
+        </div>
+        <div id="listen-when">
+          <section id="listen-hours"></section>
+          <section id="listen-weekdays"></section>
+          <section id="listen-months"></section>
+          <ul id="listen-facts"></ul>
+        </div>
+      </div>
+    </div>
     <div id="themes" hidden>
       <div class="theme-stage">
         <div class="theme-screens">

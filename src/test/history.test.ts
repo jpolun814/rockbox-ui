@@ -3,7 +3,7 @@ import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test, type TestContext } from 'node:test';
-import { isRecording, readHistory, setRating, turnOnRecording } from '../core/history.js';
+import { isOn, readHistory, RECORDING, setRating, turnOn } from '../core/history.js';
 
 interface Song { path: string; plays?: number; rating?: number; last?: number; flag?: number }
 
@@ -25,6 +25,7 @@ async function card(t: TestContext, songs: Song[], { little = true, serial = 100
     numbers[4] = offset;
     numbers[15] = song.plays ?? 0;
     numbers[16] = song.rating ?? 0;
+    numbers[17] = (song.plays ?? 0) * 1000;
     numbers[18] = song.last ?? 0;
     numbers[23] = song.flag ?? 0;
     names.push(Buffer.concat([int(text.length, i), text]));
@@ -47,8 +48,8 @@ const SONGS: Song[] = [
 for (const little of [true, false]) {
   test(`reads plays and ratings (${little ? 'little' : 'big'}-endian)`, async (t) => {
     const history = (await readHistory(await card(t, SONGS, { little })))!;
-    assert.deepEqual(history.get('album/01 café.flac'), { plays: 3, rating: 8, playsSince: 0 });
-    assert.deepEqual(history.get('album/02 two.flac'), { plays: 0, rating: 0, playsSince: null });
+    assert.deepEqual(history.get('album/01 café.flac'), { plays: 3, listened: 3000, rating: 8, playsSince: 0 });
+    assert.deepEqual(history.get('album/02 two.flac'), { plays: 0, listened: 0, rating: 0, playsSince: null });
     assert.equal(history.has('gone.mp3'), false);
   });
 }
@@ -92,14 +93,14 @@ test('turns recording on in the settings Rockbox only reads', async (t) => {
   const config = join(root, '.rockbox/config.cfg');
   const fixed = join(root, '.rockbox/fixed.cfg');
   await writeFile(config, 'volume: -30\n');
-  assert.equal(await isRecording(root), false);
+  assert.equal(await isOn(root, RECORDING), false);
   await writeFile(fixed, 'brightness: 5\ngather runtime data: off\n');
-  await turnOnRecording(root);
+  await turnOn(root, RECORDING);
   assert.equal(await readFile(fixed, 'utf8'), 'brightness: 5\ngather runtime data: on\n');
   assert.equal(await readFile(config, 'utf8'), 'volume: -30\n');
-  assert.equal(await isRecording(root), true);
+  assert.equal(await isOn(root, RECORDING), true);
 
   await rm(fixed);
   await writeFile(config, 'gather runtime data: on\r\n');
-  assert.equal(await isRecording(root), true);
+  assert.equal(await isOn(root, RECORDING), true);
 });

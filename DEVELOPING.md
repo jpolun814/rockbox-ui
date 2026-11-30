@@ -29,6 +29,8 @@ Themes are written only to `.rockbox/themes` and `.rockbox/wps`, and never over 
 
 `src/core/history.ts` reads Rockbox's database (`database_idx.tcd` and `database_4.tcd`; layout from `apps/tagcache.c` in Rockbox 4.0). It writes only two numbers in a song's entry, the rating and the "changed" flag, in place, as Rockbox does itself. Rockbox's own "Import Modifications" is no use for this: it skips songs that already have recorded plays.
 
+`.rockbox/playback.log` has a line per play: `time:elapsed:length:path`, with times in the player's local time written as if UTC. A song stopped and resumed is logged twice, so time listened can be a little high.
+
 ## Running
 
 - `npm install`, then `npm start`.
