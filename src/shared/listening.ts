@@ -146,3 +146,32 @@ export function habits(plays: readonly Play[]): Habits {
   const top = [...days].sort((a, b) => b[1] - a[1])[0];
   return { hours, weekdays, months, streak, biggest: top ? { day: top[0], listened: top[1] } : null, skips };
 }
+
+/** Often played once, and not lately: longest ago first. */
+export function leftAlone(tracks: readonly Track[], least = 5): Track[] {
+  return tracks
+    .filter((t) => (t.history?.plays ?? 0) >= least && (t.history?.playsSince ?? 0) >= 200)
+    .sort((a, b) => b.history!.playsSince! - a.history!.playsSince! || b.history!.plays - a.history!.plays);
+}
+
+/**
+ * Artists first heard in a stretch of time: the database counts no more plays of theirs
+ * than the log holds from its start (`since`) onwards. `period` and `since` are tallies
+ * of that stretch, and of it and everything after.
+ */
+export function newArtists(tracks: readonly Track[], period: readonly Tally[], since: readonly Tally[], least = 3): Ranked[] {
+  const by = (t: Track) => (t.artist ? [{ key: t.artist, name: t.artist }] : []);
+  const total = new Map(rank(fromDatabase(tracks), by).map((a) => [a.name, a.plays]));
+  const later = new Map(rank(since, by).map((a) => [a.name, a.plays]));
+  return rank(period, by).filter((a) => a.plays >= least && (total.get(a.name) ?? 0) <= (later.get(a.name) ?? 0));
+}
+
+/** Artists played more than in the stretch before, biggest rise first. */
+export function rising(now: readonly Tally[], before: readonly Tally[]): (Ranked & { more: number })[] {
+  const by = (t: Track) => (t.artist ? [{ key: t.artist, name: t.artist }] : []);
+  const earlier = new Map(rank(before, by).map((a) => [a.name, a.plays]));
+  return rank(now, by)
+    .map((a) => ({ ...a, more: a.plays - (earlier.get(a.name) ?? 0) }))
+    .filter((a) => earlier.has(a.name) && a.more > 0)
+    .sort((a, b) => b.more - a.more || a.name.localeCompare(b.name));
+}

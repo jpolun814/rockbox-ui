@@ -1,6 +1,6 @@
 /** The listening page: what was played most, and when. */
 import {
-  during, fromDatabase, fromLog, habits, periods, rank, topTallies, type Habits, type Play, type Ranked, type Tally,
+  during, fromDatabase, fromLog, habits, leftAlone, newArtists, periods, rank, rising, topTallies, type Habits, type Play, type Ranked, type Tally,
 } from '../shared/listening.js';
 import type { Library, Track } from '../shared/types.js';
 import { showArt } from './player.js';
@@ -19,6 +19,7 @@ const number = new Intl.NumberFormat();
 const month = new Intl.DateTimeFormat(undefined, { month: 'long', year: 'numeric', timeZone: 'UTC' });
 const date = new Intl.DateTimeFormat(undefined, { month: 'long', day: 'numeric', year: 'numeric', timeZone: 'UTC' });
 const weekday = new Intl.DateTimeFormat(undefined, { weekday: 'short', timeZone: 'UTC' });
+const weekdayName = new Intl.DateTimeFormat(undefined, { weekday: 'long', timeZone: 'UTC' });
 const monthName = new Intl.DateTimeFormat(undefined, { month: 'short', timeZone: 'UTC' });
 const hour = new Intl.DateTimeFormat(undefined, { hour: 'numeric', timeZone: 'UTC' });
 
@@ -41,7 +42,7 @@ function element<K extends keyof HTMLElementTagNameMap>(tag: K, text = '', class
   return made;
 }
 
-type View = 'overview' | 'songs' | 'artists' | 'albums' | 'genres' | 'when';
+type View = 'overview' | 'songs' | 'artists' | 'albums' | 'genres';
 
 interface Item {
   /** What goes in each column after the cover. */
@@ -129,17 +130,12 @@ export class Listening {
     if (!library || byId('listening').hidden) return;
     const available = [ALL, ...periods(this.plays)];
     if (!available.includes(this.period)) this.period = ALL;
-    // Only the log knows when.
-    if (this.view === 'when' && this.period === ALL) {
-      this.period = available.find((p) => p !== ALL) ?? ALL;
-    }
     const select = byId<HTMLSelectElement>('listen-period');
     select.replaceChildren(...available.map((period) => new Option(periodName(period), period)));
     select.value = this.period;
     select.hidden = available.length < 2;
     for (const button of document.querySelectorAll<HTMLButtonElement>('.listen-tools [data-view]')) {
-      button.setAttribute('aria-pressed', String(button.dataset.view === this.view));
-      button.hidden = button.dataset.view === 'when' && available.length < 2;
+      button.setAttribute('aria-selected', String(button.dataset.view === this.view));
     }
 
     const note = problem
@@ -165,11 +161,9 @@ export class Listening {
     byId('listen-empty').textContent = songs.length ? ''
       : library.hasDatabase ? 'Nothing has been played yet.'
       : 'The player has no database yet. On the player, choose Settings, General Settings, Database, Initialize Now.';
-    const when = this.view === 'when' && this.period !== ALL && songs.length > 0;
-    byId('listen-when').hidden = !when;
     const overview = this.view === 'overview';
     byId('listen-overview').hidden = !overview || !songs.length;
-    byId('listen-body').querySelector('table')!.hidden = overview || this.view === 'when' || !songs.length;
+    byId('listen-body').querySelector('table')!.hidden = overview || !songs.length;
 
     const playlist = byId<HTMLButtonElement>('listen-playlist');
     const count = Math.min(50, songs.length);
@@ -179,9 +173,67 @@ export class Listening {
       this.period === ALL ? 'Most played' : `Most played ${periodName(this.period)}`,
       songs.slice(0, count).map((s) => s.track.path));
 
-    if (when) this.habits(habits(lines));
-    else if (this.view === 'overview') this.overview(songs);
-    else if (this.view !== 'when') this.table(this.view, songs);
+    if (this.view !== 'overview') return this.table(this.view, songs);
+    this.overview(songs);
+    this.discoveries(library, find, tallies);
+    const timed = this.period !== ALL && songs.length > 0;
+    byId('listen-when').hidden = !timed;
+    if (timed) this.habits(habits(lines));
+  }
+
+  /** What the top lists do not show: what has been left, and what is new. */
+  private discoveries(library: Library, find: (path: string) => Track | undefined, tallies: Tally[]): void {
+    const all = this.period === ALL;
+    const playlist = (id: string, name: string, tracks: Track[]) => {
+      byId(id).onclick = () => this.host.newPlaylist(name, tracks.map((t) => t.path));
+    };
+    const songLine = (list: Track[], detail: (t: Track) => string) => list.slice(0, 5).map((track, index) =>
+      this.line(track, track.title, track.artist, detail(track), () => this.host.play(list.slice(0, 50), index)));
+
+    const left = all ? leftAlone(library.tracks) : [];
+    byId('listen-left').hidden = !left.length;
+    byId('listen-left-songs').replaceChildren(...songLine(left, (t) => several(t.history!.plays, 'play')));
+    playlist('listen-left-playlist', 'Worth another listen', left.slice(0, 50));
+
+    const never = all ? library.tracks.filter((t) => t.history?.plays === 0) : [];
+    never.sort((a, b) => b.added - a.added);
+    byId('listen-never').hidden = !never.length;
+    byId('listen-never-text').textContent = `${several(never.length, 'song')} on your player, newest first`;
+    byId('listen-never-songs').replaceChildren(...songLine(never, () => ''));
+    playlist('listen-never-playlist', 'Never played', never);
+
+    const artistLine = (entry: Ranked, value: string) => this.line(entry.track, entry.name,
+      several(entry.plays, 'play'), value, () => this.host.openGroup('artist', entry.track, entry.name));
+    const since = all ? [] : fromLog(this.plays.filter((p) => new Date(p.at).toISOString() >= this.period), find);
+    const fresh = all ? [] : newArtists(library.tracks, tallies, since).slice(0, 5);
+    byId('listen-new').hidden = !fresh.length;
+    byId('listen-new-artists').replaceChildren(...fresh.map((a) => artistLine(a, '')));
+
+    // The month or year before this one, if the log has it.
+    const before = all ? undefined
+      : periods(this.plays).filter((p) => p.length === this.period.length && p < this.period).sort().at(-1);
+    const up = before ? rising(tallies, fromLog(during(this.plays, before), find)).slice(0, 5) : [];
+    byId('listen-rising').hidden = !up.length;
+    byId('listen-rising-title').textContent = before ? `Up since ${periodName(before)}` : '';
+    byId('listen-rising-artists').replaceChildren(...up.map((a) => artistLine(a, `${a.more} more`)));
+  }
+
+  /** A cover, two lines of words and a figure, as one button. */
+  private line(track: Track, name: string, detail: string, value: string, open: () => void): HTMLLIElement {
+    const button = element('button');
+    button.type = 'button';
+    button.title = `${name}\n${detail}`;
+    button.onclick = open;
+    const art = element('img', '', 'cover');
+    art.alt = '';
+    art.loading = 'lazy';
+    showArt(art, track.path);
+    const words = element('span', '', 'words');
+    words.append(element('span', name), element('small', detail));
+    button.append(art, words, element('small', value, 'value'));
+    const item = element('li');
+    item.append(button);
+    return item;
   }
 
   /** The most played, led by what they look like. */
@@ -209,24 +261,15 @@ export class Listening {
       tile.append(cover(album.track, true), element('span', album.name), element('small', album.track.albumArtist), element('small', plays));
       return tile;
     }));
-    const line = (track: Track, name: string, detail: string, value: string, open: () => void) => {
-      const made = button(`${name}\n${detail}`, open);
-      const words = element('span', '', 'words');
-      words.append(element('span', name), element('small', detail));
-      made.append(cover(track), words, element('small', value, 'value'));
-      const item = element('li');
-      item.append(made);
-      return item;
-    };
     const queue = songs.slice(0, 200).map((s) => s.track);
     byId('listen-songs').replaceChildren(...songs.slice(0, 8).map((song, index) =>
-      line(song.track, song.track.title, song.track.artist, several(song.plays, 'play'), () => this.host.play(queue, index))));
+      this.line(song.track, song.track.title, song.track.artist, several(song.plays, 'play'), () => this.host.play(queue, index))));
     byId('listen-artists').replaceChildren(...artists.slice(0, 8).map((artist) =>
-      line(artist.track, artist.name, several(artist.plays, 'play'), length(artist.listened),
+      this.line(artist.track, artist.name, several(artist.plays, 'play'), length(artist.listened),
         () => this.host.openGroup('artist', artist.track, artist.name))));
   }
 
-  private table(view: Exclude<View, 'when' | 'overview'>, songs: Tally[]): void {
+  private table(view: Exclude<View, 'overview'>, songs: Tally[]): void {
     const grouped = (kind: 'artist' | 'album' | 'genre', cells: (e: Ranked) => string[]): Item[] =>
       rank(songs, (t) =>
         kind === 'genre' ? t.genres.map((g) => ({ key: g, name: g }))
@@ -289,10 +332,13 @@ export class Listening {
     const day = (i: number) => weekday.format(Date.UTC(2026, 0, 5 + i));
     const clockHour = (i: number) => hour.format(Date.UTC(2026, 0, 1, i));
     const monthLabel = (i: number) => monthName.format(Date.UTC(2026, i, 1));
+    const peak = (values: number[]) => values.indexOf(Math.max(...values));
     byId('listen-months').hidden = this.period.length !== 4;
-    if (this.period.length === 4) this.chart('listen-months', 'Plays by month', found.months, monthLabel, monthLabel);
-    this.chart('listen-weekdays', 'Plays by day of the week', found.weekdays, day, day);
-    this.chart('listen-hours', 'Plays by time of day', found.hours, clockHour, (i) => (i % 6 === 0 ? clockHour(i) : ''));
+    if (this.period.length === 4) {
+      this.chart('listen-months', `Most plays in ${monthName.format(Date.UTC(2026, peak(found.months), 1))}`, found.months, monthLabel, monthLabel);
+    }
+    this.chart('listen-weekdays', `You listen most on ${weekdayName.format(Date.UTC(2026, 0, 5 + peak(found.weekdays)))}s`, found.weekdays, day, day);
+    this.chart('listen-hours', `Busiest around ${clockHour(peak(found.hours))}`, found.hours, clockHour, (i) => (i % 6 === 0 ? clockHour(i) : ''));
     byId('listen-facts').textContent = [
       found.streak > 1 && `Longest run: ${found.streak} days in a row.`,
       found.biggest && `Biggest day: ${date.format(Date.parse(`${found.biggest.day}T00:00:00Z`))}, ${length(found.biggest.listened)}.`,
@@ -316,6 +362,6 @@ export class Listening {
       column.append(track, element('small', label(i)));
       return column;
     }));
-    byId(id).replaceChildren(element('h3', `${title}, most ${number.format(Math.max(0, ...values))}`), plot);
+    byId(id).replaceChildren(element('h2', title), element('small', `Up to ${several(Math.max(0, ...values), 'play')}`), plot);
   }
 }

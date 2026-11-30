@@ -41,7 +41,7 @@ button:has(> .icon) { display: inline-flex; align-items: center; justify-content
 
 /* Sidebar */
 #sidebar { display: flex; flex-direction: column; min-height: 0; overflow-y: auto; padding: 10px 8px; background: var(--panel); border-right: 1px solid var(--line); }
-#sidebar h2, #queue h2 { margin: 14px 8px 4px; font-size: 11px; font-weight: 600; text-transform: uppercase; letter-spacing: 0.04em; color: var(--muted); }
+#sidebar h2, #queue h2 { margin: 14px 8px 4px; font-size: 12px; font-weight: 600; color: var(--muted); }
 #device { padding: 8px; border: 1px solid var(--line); border-radius: 8px; background: var(--bg); }
 .device-row { display: flex; align-items: center; gap: 4px; }
 .device-row strong { flex: 1; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
@@ -183,7 +183,7 @@ tbody tr.drop-after td { box-shadow: inset 0 -2px var(--accent); }
 #theme-warning { margin: 8px 0 0; color: var(--warn); }
 .theme-help { margin: 8px 0; color: var(--muted); }
 .theme-panel { display: flex; flex-direction: column; gap: 6px; width: 270px; flex: none; overflow: hidden auto; padding: 12px 4px; }
-.theme-panel h3 { margin: 10px 0 0; font-size: 11px; text-transform: uppercase; letter-spacing: 0.04em; color: var(--muted); }
+.theme-panel h3 { margin: 12px 0 0; font-size: 13px; font-weight: 600; }
 .theme-panel > label, #theme-part label { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
 .theme-panel > label > input[type="text"], .theme-panel > label > select, #theme-part select, #theme-part input { flex: 0 1 170px; width: 170px; min-width: 0; }
 .theme-panel > select { width: 100%; }
@@ -262,8 +262,13 @@ dialog p { margin: 0 0 10px; white-space: pre-wrap; overflow-wrap: anywhere; }
 /* Listening: the song table's look, with totals in place of tags. */
 #listening { display: flex; flex-direction: column; flex: 1; min-height: 0; }
 #listening[hidden], #listening [hidden] { display: none; }
-.listen-tools { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; padding: 0 12px 8px; }
-.listen-tools span { flex: 1; }
+.listen-tools { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 6px; padding: 0 12px; }
+/* Tabs change what is below them: an underline and weight show which is open. */
+.tabs { display: flex; flex: 1; gap: 4px; }
+.tabs button { padding: 7px 10px; border: 0; border-bottom: 2px solid transparent; border-radius: 0; background: none; color: var(--muted); }
+.tabs button:hover:not(:disabled) { background: none; color: var(--text); }
+.tabs button[aria-selected="true"] { border-bottom-color: var(--accent); color: var(--text); font-weight: 600; }
+.listen-tools select, .listen-tools > button { margin-bottom: 4px; }
 #listen-note { display: flex; align-items: center; gap: 10px; margin: 0 12px 8px; color: var(--muted); }
 #listen-body { flex: 1; overflow: auto; border-top: 1px solid var(--line); }
 #listen-body th { cursor: default; }
@@ -271,8 +276,10 @@ dialog p { margin: 0 0 10px; white-space: pre-wrap; overflow-wrap: anywhere; }
 col.listened { width: 120px; }
 td.plays, th.plays, td.listened, th.listened { text-align: right; font-variant-numeric: tabular-nums; }
 #listen-empty { text-align: center; color: var(--muted); }
-#listen-when { max-width: 640px; padding: 0 16px 16px; }
-#listen-when h3 { margin: 18px 0 6px; font-size: 13px; font-weight: 600; }
+#listen-when { max-width: 640px; }
+#listen-overview #listen-when h2 { margin: 24px 0 0; }
+#listen-when section > small { display: block; margin-bottom: 8px; color: var(--muted); }
+#listen-never-text { margin: 0 6px 4px; color: var(--muted); }
 .plot { display: flex; align-items: stretch; gap: 2px; height: 96px; }
 .plot .column { display: flex; flex: 1; flex-direction: column; min-width: 0; }
 .plot .track { display: flex; flex: 1; flex-direction: column; justify-content: flex-end; align-items: center; min-height: 0; border-bottom: 1px solid var(--line); }

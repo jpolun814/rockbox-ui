@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { readPlays } from '../core/playlog.js';
-import { counts, during, fromLog, habits, parseLog, periods, rank, topTallies } from '../shared/listening.js';
+import { counts, during, fromLog, habits, leftAlone, newArtists, parseLog, periods, rank, rising, topTallies } from '../shared/listening.js';
 import type { Track } from '../shared/types.js';
 
 /** Seconds since 1970 for a time on the player's clock. */
@@ -77,4 +77,18 @@ test('keeps what it has seen after the card drops it', async (t) => {
   await rm(old);
   assert.equal((await readPlays(root, archive)).length, 2);
   assert.equal((await readFile(archive, 'utf8')).trim().split('\n').length, 2);
+});
+
+test('finds favourites left alone, new artists and rising ones', () => {
+  const song = (path: string, artist: string, plays: number, playsSince: number | null) =>
+    ({ path, title: path, artist, history: { plays, listened: 0, rating: 0, playsSince } }) as Track;
+  const old = song('old', 'Old', 9, 900);
+  const recent = song('recent', 'Recent', 9, 3);
+  const fresh = song('fresh', 'Fresh', 4, 5);
+  assert.deepEqual(leftAlone([recent, old, fresh]).map((t) => t.path), ['old']);
+  const tally = (track: Track, plays: number) => ({ track, plays, listened: plays });
+  const month = [tally(old, 3), tally(recent, 6), tally(fresh, 4)];
+  // All four plays the database knows of "Fresh" are in the log; the others were heard before.
+  assert.deepEqual(newArtists([old, recent, fresh], month, month).map((a) => a.name), ['Fresh']);
+  assert.deepEqual(rising(month, [tally(old, 5), tally(recent, 1)]).map((a) => [a.name, a.more]), [['Recent', 5]]);
 });

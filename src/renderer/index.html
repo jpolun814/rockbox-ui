@@ -101,15 +101,15 @@
     <div id="dupes" hidden></div>
     <div id="listening" hidden>
       <div class="listen-tools">
-        <button class="toggle" data-view="overview" aria-pressed="true">Overview</button>
-        <button class="toggle" data-view="songs" aria-pressed="false">Songs</button>
-        <button class="toggle" data-view="artists" aria-pressed="false">Artists</button>
-        <button class="toggle" data-view="albums" aria-pressed="false">Albums</button>
-        <button class="toggle" data-view="genres" aria-pressed="false">Genres</button>
-        <button class="toggle" data-view="when" aria-pressed="false">When</button>
-        <span></span>
-        <button id="listen-playlist">Make playlist</button>
+        <div class="tabs" role="tablist" aria-label="Listening">
+          <button role="tab" data-view="overview" aria-selected="true">Overview</button>
+          <button role="tab" data-view="songs" aria-selected="false">Songs</button>
+          <button role="tab" data-view="artists" aria-selected="false">Artists</button>
+          <button role="tab" data-view="albums" aria-selected="false">Albums</button>
+          <button role="tab" data-view="genres" aria-selected="false">Genres</button>
+        </div>
         <select id="listen-period" aria-label="Period"></select>
+        <button id="listen-playlist">Make playlist</button>
       </div>
       <div id="listen-note" hidden>
         <span id="listen-note-text"></span>
@@ -131,18 +131,37 @@
               <ol id="listen-artists" class="round"></ol>
             </section>
           </div>
+          <div class="listen-pair">
+            <section id="listen-left">
+              <header><h2>Worth another listen</h2><button class="quiet" id="listen-left-playlist">Make playlist</button></header>
+              <ol id="listen-left-songs"></ol>
+            </section>
+            <section id="listen-never">
+              <header><h2>Never played</h2><button class="quiet" id="listen-never-playlist">Make playlist</button></header>
+              <p id="listen-never-text"></p>
+              <ol id="listen-never-songs"></ol>
+            </section>
+            <section id="listen-new">
+              <header><h2>New to you</h2></header>
+              <ol id="listen-new-artists" class="round"></ol>
+            </section>
+            <section id="listen-rising">
+              <header><h2 id="listen-rising-title"></h2></header>
+              <ol id="listen-rising-artists" class="round"></ol>
+            </section>
+          </div>
+          <div id="listen-when">
+            <section id="listen-months"></section>
+            <section id="listen-weekdays"></section>
+            <section id="listen-hours"></section>
+            <p id="listen-facts"></p>
+          </div>
         </div>
         <table>
           <colgroup id="listen-cols"></colgroup>
           <thead><tr id="listen-head"></tr></thead>
           <tbody id="listen-rows"></tbody>
         </table>
-        <div id="listen-when">
-          <section id="listen-months"></section>
-          <section id="listen-weekdays"></section>
-          <section id="listen-hours"></section>
-          <p id="listen-facts"></p>
-        </div>
         <p id="listen-empty"></p>
       </div>
     </div>

@@ -70,7 +70,7 @@ Only plays on the player are counted. The player remembers the order songs were 
 
 ## Listening
 
-**Listening** lists your most played songs, artists, albums and genres, with how long you listened to each. **Make playlist** saves your most played songs; **When** shows the days and times you listen.
+**Listening** lists your most played songs, artists, albums and genres, with how long you listened to each. **Overview** also suggests favourites you have not played lately and songs you have never played. For a month or year it shows new and rising artists and the days and times you listen.
 
 - **All time** comes from the player's database, so it includes plays from before you used the app (see below for what it needs).
 - Months, years, time of day and days in a row come from the player's play log. Turn on **Settings**, **Playback Settings**, **Logging** on the player, or use the button on the page. Only plays from then on are logged.
