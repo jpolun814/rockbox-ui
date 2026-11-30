@@ -5,7 +5,7 @@
  */
 import { availableParallelism, constants, setPriority } from 'node:os';
 import { clips } from '../core/clips.js';
-import { sum, unit } from '../shared/smart.js';
+import { ANYTHING, asMusic, lookFor, sum, unit } from '../shared/smart.js';
 
 export type Ask =
   /** Fetches what is missing and gets ready. */
@@ -72,14 +72,21 @@ async function open(cache: string, how: object): Promise<void> {
   words = (await library.ClapTextModelWithProjection.from_pretrained(MODEL, options)) as unknown as Model;
 }
 
+let anything: Float32Array[] | null = null;
+
+async function embed(text: string): Promise<Float32Array> {
+  const { text_embeds } = await words!(tokenizer!([text], { padding: true, truncation: true }));
+  return unit(text_embeds!.data);
+}
+
 async function answer(ask: Ask): Promise<void> {
   if (ask.kind === 'load') {
     await load(ask.id, ask.cache);
     return reply({ id: ask.id, ok: true });
   }
   if (ask.kind === 'describe') {
-    const { text_embeds } = await words!(tokenizer!([ask.text], { padding: true, truncation: true }));
-    return reply({ id: ask.id, ok: true, vector: unit(text_embeds!.data) });
+    anything ??= await Promise.all(ANYTHING.map(embed));
+    return reply({ id: ask.id, ok: true, vector: lookFor(await embed(asMusic(ask.text)), anything) });
   }
   const heard: Float32Array[] = ask.before ? [ask.before] : [];
   for (const clip of await clips(ask.file, ask.places)) {

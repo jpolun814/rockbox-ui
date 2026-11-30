@@ -5,7 +5,7 @@ import { join } from 'node:path';
 import { test } from 'node:test';
 import { flacPart, mono, RATE } from '../core/clips.js';
 import { FILE, readSounds, writeSounds } from '../core/sounds.js';
-import { closest, nextToHear, progress, SIZE, sum, unit, type Sound } from '../shared/smart.js';
+import { asMusic, closest, lookFor, nextToHear, progress, SIZE, sum, unit, type Sound } from '../shared/smart.js';
 import type { Track } from '../shared/types.js';
 
 const track = (path: string, plays = 0, title = path) =>
@@ -76,4 +76,10 @@ test('mixes to one channel at the model rate', () => {
   const out = mono({ channelData: [left, right], samplesDecoded: left.length, sampleRate: RATE * 2 }, 0);
   assert.equal(out.length, RATE * 2);
   assert.equal(out[100], 0.5);
+});
+
+test('words a description as music, and discounts songs that fit anything', () => {
+  assert.equal(asMusic('happy'), 'happy music');
+  assert.equal(asMusic('a sad song'), 'a sad song');
+  assert.deepEqual([...lookFor(new Float32Array([1, 0]), [new Float32Array([0, 1]), new Float32Array([0, 1])])], [1, -0.5]);
 });

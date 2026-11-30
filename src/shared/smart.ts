@@ -66,6 +66,18 @@ export function progress(tracks: readonly Track[], sounds: ReadonlyMap<string, S
   return { total: tracks.length, once, twice };
 }
 
+/** The model does poorly with a bare word, so a description is put to it as a kind of music. */
+export const asMusic = (text: string): string => (/\b(music|songs?)\b/i.test(text) ? text : `${text} music`);
+
+/** Descriptions that say next to nothing, to find the songs that score well for anything. */
+export const ANYTHING = ['music', 'a song', 'a recording', 'a person singing', 'instrumental music', 'loud music', 'quiet music', 'sound'];
+
+/** What to compare songs with: the description, less half of what any description would score. */
+export function lookFor(description: Float32Array, anything: readonly Float32Array[]): Float32Array {
+  const usual = sum(anything);
+  return description.map((x, i) => x - (0.5 * usual[i]!) / anything.length);
+}
+
 /** The songs that sound most like the description, one version of each. */
 export function closest(
   description: Float32Array, tracks: readonly Track[], sounds: ReadonlyMap<string, Sound>, count: number,
