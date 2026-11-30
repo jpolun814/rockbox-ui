@@ -35,8 +35,8 @@ The card and its free space are shown at the top left. If you change files on th
 ## Browse
 
 - **Songs** lists everything. **Recently added** puts the newest files first.
-- **Albums**, **Artists**, **Genres** and **Years** show your music grouped, using the information stored in the files. Albums can be sorted by name, artist, year or date added.
-- Click a column heading to sort. **Columns** (or right-clicking the headings) chooses what is shown: artist, album, album artist, genre, year, composer, label, audio quality, date added and length.
+- **Albums**, **Artists**, **Genres** and **Years** show your music grouped, using the information stored in the files. An artist's page shows their albums above their songs. Albums can be sorted by name, artist, year or date added.
+- Click a column heading to sort. The button at the end of the headings (or right-clicking them) chooses what is shown: artist, album, album artist, genre, year, composer, label, audio quality, date added and length.
 - Right-click a song, or use its **⋯** button, to play it, queue it, go to its album or artist, add it to a playlist, or see **Song info**.
 - Right-click an album, artist, genre or year to play, shuffle, queue or add all of it.
 - **Back** returns to where you were.
@@ -55,7 +55,7 @@ The app remembers your volume, shuffle, repeat, columns and where you were.
 
 The app shows how often your player has played each song, and lets you rate songs.
 
-- The **Plays** and **Rating** columns are on to begin with. **Columns** also offers **Last played**.
+- The **Plays** and **Rating** columns are on to begin with. The column chooser also offers **Last played**.
 - Click the stars to rate a song, to the nearest half star. Click the same rating again to remove it. To rate several, select them, right-click and choose **Rate…**.
 - Five stars are Rockbox's ratings of 0 to 10, so two and a half stars is 5 on the player.
 - A rating is saved to the card as soon as you click.

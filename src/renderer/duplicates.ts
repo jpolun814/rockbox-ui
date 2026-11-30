@@ -60,6 +60,7 @@ export class Duplicates {
   /** Goes up whenever the card changes, so a check still running is thrown away. */
   private run = 0;
   private working = false;
+  private fraction = 0;
 
   constructor(private readonly host: DuplicatesHost) {}
 
@@ -72,7 +73,8 @@ export class Duplicates {
 
   progress(done: number, total: number): void {
     if (!this.working) return;
-    this.status = `Checking the card… ${Math.round((done / total) * 100)}%`;
+    this.fraction = done / total;
+    this.status = `Checking the card… ${Math.round(this.fraction * 100)}%`;
     this.host.changed();
   }
 
@@ -90,6 +92,7 @@ export class Duplicates {
     const run = ++this.run;
     this.working = true;
     this.status = 'Checking the card…';
+    this.fraction = 0;
     this.host.changed();
     try {
       const found = await scan();
@@ -110,6 +113,7 @@ export class Duplicates {
         }
         if (run !== this.run) return;
         this.status = `Comparing audio… ${++done} of ${total}`;
+        this.fraction = done / total;
         this.host.changed();
       })), 4);
       if (run !== this.run) return;
@@ -157,7 +161,22 @@ export class Duplicates {
   render(): void {
     const library = this.host.library();
     if (!library || !this.groups?.length) {
-      container().replaceChildren();
+      if (library && this.working) {
+        const wait = document.createElement('div');
+        wait.className = 'dupe-wait';
+        const bar = document.createElement('progress');
+        bar.value = this.fraction;
+        bar.setAttribute('aria-label', 'Progress');
+        const words = document.createElement('p');
+        words.textContent = 'Songs that could be copies are compared by their sound, so one with different tags or artwork is still found. This can take a few minutes.';
+        wait.append(bar, words);
+        container().replaceChildren(wait);
+        return;
+      }
+      const none = document.createElement('p');
+      none.className = 'dupe-wait';
+      none.textContent = 'Every song on the card is there just once.';
+      container().replaceChildren(...(library && this.groups ? [none] : []));
       return;
     }
     const tracks = new Map(library.tracks.map((t) => [t.path, t]));

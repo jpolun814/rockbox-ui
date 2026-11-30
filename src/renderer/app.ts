@@ -248,6 +248,10 @@ function columns(): Column[] {
   if (page.name === 'recent') chosen.add('added');
   if (page.name === 'group' && page.kind === 'album') chosen.delete('album');
   if (page.name === 'group' && page.kind === 'year') chosen.delete('year');
+  // Nor the artist, unless a song has someone else on it.
+  if (page.name === 'group' && page.kind === 'album' && songsOf('album', page.key).every((t) => t.artist === t.albumArtist)) {
+    chosen.delete('artist');
+  }
   return COLUMNS.filter((c) => chosen.has(c.id) && (!c.history || library?.hasDatabase));
 }
 
@@ -269,7 +273,7 @@ function element<K extends keyof HTMLElementTagNameMap>(tag: K, text = '', class
   return made;
 }
 
-function picture(path: string | null, large = false): HTMLImageElement {
+function picture(path: string | readonly string[] | null, large = false): HTMLImageElement {
   const image = element('img', '', 'cover');
   image.alt = '';
   image.draggable = false;
@@ -309,11 +313,26 @@ function renderHead(): void {
     th.setAttribute('aria-label', label);
     return th;
   };
+  const chooser = () => {
+    const th = element('th', '', 'more');
+    const button = element('button', '', 'icon-button');
+    button.id = 'columns';
+    button.type = 'button';
+    button.innerHTML = icon('columns');
+    button.title = 'Choose columns';
+    button.setAttribute('aria-label', 'Choose columns');
+    button.onclick = (event) => {
+      event.stopPropagation();
+      showMenuUnder(columnMenu(), button);
+    };
+    th.append(button);
+    return th;
+  };
   byId('head').replaceChildren(
     ...(covers ? [blank('art', 'Cover')] : []),
     heading(titleColumn),
     ...list.map(heading),
-    blank('more', 'Options'),
+    chooser(),
   );
 }
 
@@ -344,6 +363,8 @@ function rowElement(row: Row, index: number, list: Column[], covers: boolean): H
   more.append(button);
   const cells = list.map((c) => {
     if (c.id === 'rating' && row.track?.history) return ratingCell(row.track);
+    // A column of noughts says nothing.
+    if (c.id === 'plays' && !row.track?.history?.plays) return cell('', c.id);
     return cell(row.track ? c.text(row.track) : '', c.id);
   });
   tr.append(name, ...cells, more);
@@ -362,6 +383,7 @@ function ratingCell(track: Track): HTMLTableCellElement {
 
 function paintRating(control: HTMLElement, rating: number): void {
   control.style.setProperty('--filled', `${rating * 10}%`);
+  control.classList.toggle('unrated', !rating);
   control.setAttribute('aria-label', stars(rating));
   control.title = `${stars(rating)}. Click to rate.`;
 }
@@ -423,20 +445,65 @@ function showEmpty(): void {
   action.onclick = state?.run ?? null;
 }
 
+/** A song from each of the albums among these, the ones with most songs first. */
+function coversOf(list: readonly Track[], most = 12): string[] {
+  const found = new Map<string, { path: string; songs: number }>();
+  for (const track of list) {
+    const entry = found.get(albumKey(track)) ?? { path: track.path, songs: 0 };
+    entry.songs++;
+    found.set(albumKey(track), entry);
+  }
+  return [...found.values()].sort((a, b) => b.songs - a.songs).slice(0, most).map((e) => e.path);
+}
+
+/** A genre or a year looks like what is in it: four of its covers, or one if it has few. */
+function mosaic(list: readonly Track[]): HTMLElement {
+  // Spares stand in for any of the four that turn out to have no picture.
+  const covers = coversOf(list);
+  const box = element('div', '', covers.length < 4 ? 'mosaic single' : 'mosaic');
+  box.append(...(covers.length < 4 ? [picture(covers, true)]
+    : covers.slice(0, 4).map((path, i) => picture([path, ...covers.slice(4).filter((_, n) => n % 4 === i)]))));
+  return box;
+}
+
+function albumTile(group: Group, detail: string): HTMLButtonElement {
+  const button = element('button', '', 'tile album');
+  button.type = 'button';
+  button.title = `${group.name}\n${detail}`;
+  button.append(picture(group.path, true), element('span', group.name), element('small', detail));
+  button.addEventListener('click', () => open({ name: 'group', kind: 'album', key: group.key, label: group.name }));
+  button.addEventListener('contextmenu', (event) => {
+    event.preventDefault();
+    showMenu(listMenu(songsOf('album', group.key)), event.clientX, event.clientY);
+  });
+  return button;
+}
+
+/** An artist's page opens with their records. */
+function renderArtistAlbums(): void {
+  const strip = byId('artist-albums');
+  const albums = page.name === 'group' && page.kind === 'artist' && !search.value.trim()
+    ? sortAlbums(albumsOf(songsOf('artist', page.key)), 'year') : [];
+  strip.hidden = !albums.length;
+  byId('artist-tiles').replaceChildren(...albums.map((a) => albumTile(a, a.year ? String(a.year) : '')));
+}
+
 function renderGrid(kind: GroupKind, words: string[]): void {
   const matching = groups(kind).filter((g) => {
     // An artist's "2 albums" is not something to search for.
     const text = kind === 'album' ? `${g.name} ${g.detail} ${g.year ?? ''}` : g.name;
     return words.every((word) => text.toLowerCase().includes(word));
   });
-  const pictured = kind === 'album' || kind === 'artist';
   const tiles = matching.map((group) => {
-    const button = element('button', '', `tile ${pictured ? kind : 'plain'}`);
-    button.type = 'button';
-    button.title = `${group.name}\n${group.detail}`;
-    if (pictured) button.append(picture(group.path, true));
     const detail = kind === 'album' && group.year ? `${group.detail}, ${group.year}` : group.detail;
-    button.append(element('span', group.name), element('small', detail));
+    if (kind === 'album') return albumTile(group, detail);
+    const button = element('button', '', `tile ${kind}`);
+    button.type = 'button';
+    button.title = `${group.name}\n${detail}`;
+    const list = songsOf(kind, group.key);
+    button.append(
+      kind === 'artist' ? picture(coversOf(list), true) : mosaic(list),
+      element('span', group.name), element('small', detail));
     button.addEventListener('click', () => open({ name: 'group', kind, key: group.key, label: group.name }));
     button.addEventListener('contextmenu', (event) => {
       event.preventDefault();
@@ -444,8 +511,17 @@ function renderGrid(kind: GroupKind, words: string[]): void {
     });
     return button;
   });
+  // Years run in order, so each decade can have its own heading.
+  const shownTiles: HTMLElement[] = [];
+  let decade = '';
+  tiles.forEach((tile, i) => {
+    const year = kind === 'year' ? Number(matching[i]!.name) : NaN;
+    const heading = Number.isFinite(year) ? `${Math.floor(year / 10) * 10}s` : '';
+    if (heading && heading !== decade) shownTiles.push(element('h2', (decade = heading)));
+    shownTiles.push(tile);
+  });
   const none = search.value.trim() ? `Nothing matches “${search.value.trim()}”.` : `No song here has ${kind} information.`;
-  byId('grid').replaceChildren(...(tiles.length ? tiles : [element('p', none)]));
+  byId('grid').replaceChildren(...(tiles.length ? shownTiles : [element('p', none)]));
 }
 
 function renderRows(): void {
@@ -491,6 +567,7 @@ function renderRows(): void {
       : row.fallback;
     return words.every((word) => text.toLowerCase().includes(word));
   });
+  renderArtistAlbums();
   renderHead();
   const list = columns();
   const covers = showCovers();
@@ -556,10 +633,11 @@ function renderHeader(): void {
   hero.hidden = !pictured;
   if (pictured) {
     hero.classList.toggle('round', page.name === 'group' && page.kind === 'artist');
-    showArt(hero, list[0]!.path, true);
+    showArt(hero, coversOf(list), true);
   }
 
-  byId('actions').hidden = !list.length && !playlist;
+  // The filter stays in reach even when it leaves nothing to list.
+  byId('actions').hidden = !list.length && !playlist && !(looseOnly && page.name === 'songs');
   byId('add-all').hidden = page.name !== 'group';
   byId('playlist-more').hidden = !playlist;
 
@@ -612,26 +690,28 @@ function renderTools(): void {
   const kind = gridKind();
   const count = selectedRows().length;
   const show = (id: string, visible: boolean) => (byId(id).hidden = !visible);
-  show('tools', !!library && !ownPage() && (!kind || kind === 'album'));
   show('order-label', kind === 'album');
-  show('columns', !kind);
-  show('selection', count > 0);
+  show('selection', count > 0 && !!library && !ownPage() && !gridKind());
   byId('selected-count').textContent = `${number.format(count)} selected`;
   const playable = selectedTracks().length > 0;
   show('add-selected', playable);
   show('queue-selected', playable);
   show('remove', editable);
+  scroller.classList.toggle('selecting', count > 0);
 
   const repeats = playlist ? repeatPositions(playlist.entries).size : 0;
   show('repeats', repeats > 0);
   byId('repeats').setAttribute('aria-pressed', String(repeatsOnly));
   show('remove-repeats', editable && repeats > 0);
   show('fix-missing', editable && playlist.entries.some((e) => e.path === null));
-  show('loose', page.name === 'songs' && !count);
+  show('loose', page.name === 'songs');
   byId('loose').setAttribute('aria-pressed', String(looseOnly));
   byId('hint').textContent = !editable || count || playlist.entries.length < 2 ? ''
     : canReorder() ? 'Drag songs to reorder.'
     : 'To reorder, turn off the search, filter and column sorting.';
+  // No empty band above the list. The selection bar floats over it instead.
+  const needed = kind === 'album' || repeats > 0 || !byId('fix-missing').hidden || !!byId('hint').textContent;
+  show('tools', !!library && !ownPage() && needed);
 }
 
 function renderPending(): void {
@@ -1061,7 +1141,6 @@ on('playlist-more', (button) => {
 on('add-selected', (button) => showMenuUnder(addItems(selectedTracks()), button));
 on('queue-selected', () => player.addToQueue(selectedTracks()));
 on('remove', removeSelected);
-on('columns', (button) => showMenuUnder(columnMenu(), button));
 on('fix-missing', () => void fixMissing());
 on('new-playlist', () => void newPlaylist());
 on('import-playlist', () => void importPlaylist());

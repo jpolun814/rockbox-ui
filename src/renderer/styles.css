@@ -70,7 +70,8 @@ h1 { margin: 0; font-size: 22px; line-height: 1.25; overflow: hidden; white-spac
 #summary { margin: 2px 0 0; color: var(--muted); }
 #summary button { padding: 0; border: 0; background: none; color: var(--accent); text-decoration: underline; }
 #actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 10px; }
-#hero { width: 112px; height: 112px; border-radius: 8px; }
+#hero { width: 148px; height: 148px; border-radius: 8px; }
+header:has(#hero:not([hidden])) .titles { align-self: flex-end; }
 #hero.round { border-radius: 50%; }
 #search { width: 240px; flex: none; }
 #tools { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; min-height: 40px; padding: 0 16px 8px; }
@@ -139,7 +140,7 @@ tbody tr.drop-after td { box-shadow: inset 0 -2px var(--accent); }
   .albumArtist, .composer, .label, .genre, .quality, .added { display: none; }
   header { flex-wrap: wrap; }
   #search { width: 100%; order: 3; }
-  #hero { width: 80px; height: 80px; }
+  #hero { width: 88px; height: 88px; }
 }
 @container main (max-width: 520px) {
   col.album, .album, col.year, .year { display: none; }
@@ -154,8 +155,15 @@ tbody tr.drop-after td { box-shadow: inset 0 -2px var(--accent); }
 .tile span, .tile small { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 .tile span { font-weight: 600; }
 .tile small { color: var(--muted); }
-.tile.plain { align-items: center; justify-content: center; min-height: 84px; border-color: var(--line); text-align: center; }
-.tile.plain span { max-width: 100%; font-size: 15px; }
+#grid h2 { grid-column: 1 / -1; margin: 10px 8px 0; font-size: 17px; }
+.mosaic { display: grid; grid-template-columns: 1fr 1fr; aspect-ratio: 1; margin-bottom: 4px; border-radius: 6px; overflow: hidden; }
+.tile .mosaic .cover { margin: 0; border-radius: 0; }
+.mosaic.single { grid-template-columns: 1fr; }
+.tile:hover .cover { filter: brightness(1.07); }
+
+/* An artist's records, above their songs */
+#artist-albums h2 { margin: 12px 16px 6px; font-size: 17px; }
+#artist-tiles { display: grid; grid-template-columns: repeat(auto-fill, minmax(132px, 1fr)); gap: 4px; padding: 0 8px; }
 
 /* Duplicates */
 #dupes { flex: 1; overflow: auto; padding: 0 16px 16px; }
@@ -209,8 +217,12 @@ input[type="number"] { padding: 3px 6px; border: 1px solid var(--line); border-r
 #queue { display: flex; flex-direction: column; width: 260px; min-height: 0; padding: 0 8px 8px; border-left: 1px solid var(--line); background: var(--panel); }
 #queue-list { flex: 1; overflow-y: auto; margin: 0; padding: 0; list-style: none; }
 #queue-list li { display: flex; align-items: center; gap: 2px; }
-.queued { flex: 1; min-width: 0; display: flex; flex-direction: column; padding: 4px 8px; border-color: transparent; background: none; text-align: left; }
-.queued span, .queued small { overflow: hidden; text-overflow: ellipsis; }
+.queued { flex: 1; min-width: 0; display: flex; align-items: center; gap: 8px; padding: 4px; border-color: transparent; background: none; text-align: left; }
+.queued .cover { width: 36px; height: 36px; }
+.queued div { min-width: 0; }
+.queued span, .queued small { display: block; overflow: hidden; text-overflow: ellipsis; }
+#queue-list li > .icon-button { visibility: hidden; }
+#queue-list li:hover > .icon-button, #queue-list li:focus-within > .icon-button { visibility: visible; }
 .queued small { color: var(--muted); }
 #queue-note { margin: 8px; color: var(--muted); }
 
@@ -318,3 +330,17 @@ td.plays, th.plays, td.listened, th.listened { text-align: right; font-variant-n
   #listen-albums button:nth-child(n + 6) { display: none; }
   .listen-pair { grid-template-columns: minmax(0, 1fr); }
 }
+
+/* Empty stars only where they might be clicked. */
+.stars.unrated { visibility: hidden; }
+tbody tr:hover .stars, tbody tr.chosen .stars { visibility: visible; }
+th.more { padding: 0 8px; }
+th.more button { width: 28px; height: 24px; color: var(--muted); }
+
+/* What to do with the chosen songs, floating so that the list never shifts under the pointer. */
+main { position: relative; }
+#selection { position: absolute; z-index: 3; left: 50%; bottom: 14px; transform: translateX(-50%); flex-wrap: nowrap; padding: 8px 10px 8px 16px; background: var(--bg); border: 1px solid var(--line); border-radius: 10px; box-shadow: 0 8px 24px rgb(0 0 0 / 0.22); white-space: nowrap; }
+#scroller.selecting { padding-bottom: 68px; }
+
+.dupe-wait { max-width: 420px; margin: 56px auto; text-align: center; color: var(--muted); }
+.dupe-wait progress { width: 100%; }

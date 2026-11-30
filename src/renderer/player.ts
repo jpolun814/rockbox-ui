@@ -13,15 +13,22 @@ export const artUrl = (path: string) => cardUrl('art', path);
 const DEFAULT_COVER = 'default-cover.svg';
 
 /** The song's cover, or the default picture when it has none. */
-export function showArt(image: HTMLImageElement, path: string | null, large = false): void {
+export function showArt(image: HTMLImageElement, paths: string | readonly string[] | null, large = false): void {
+  const left = typeof paths === 'string' ? [paths] : [...(paths ?? [])];
+  const next = () => {
+    const path = left.shift();
+    if (path === undefined) {
+      image.onerror = null;
+      image.src = DEFAULT_COVER;
+    } else {
+      image.src = artUrl(path) + (large ? '?large' : '');
+    }
+  };
   image.classList.remove('shown');
   // "shown" marks a song's own cover, as opposed to the default one.
   image.onload = () => image.classList.toggle('shown', image.src.startsWith('card:'));
-  image.onerror = () => {
-    image.onerror = null;
-    image.src = DEFAULT_COVER;
-  };
-  image.src = path ? artUrl(path) + (large ? '?large' : '') : DEFAULT_COVER;
+  image.onerror = next;
+  next();
 }
 
 export const clock = (seconds: number) =>
@@ -240,7 +247,14 @@ export class Player {
       title.textContent = track.title;
       const artist = document.createElement('small');
       artist.textContent = track.artist;
-      jump.append(title, artist);
+      const art = document.createElement('img');
+      art.className = 'cover';
+      art.alt = '';
+      art.loading = 'lazy';
+      showArt(art, track.path);
+      const words = document.createElement('div');
+      words.append(title, artist);
+      jump.append(art, words);
       jump.onclick = () => {
         this.queue.jump(position);
         this.load();
