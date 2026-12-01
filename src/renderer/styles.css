@@ -381,3 +381,19 @@ main { position: relative; }
 #smart-songs button > span { min-width: 0; }
 #smart-songs button span span, #smart-songs small { display: block; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 #smart-songs small { color: var(--muted); }
+
+/* Suggestions under a playlist */
+#suggestions { max-width: 680px; padding: 8px 10px 20px; }
+#suggestions h2 { margin: 16px 6px 6px; font-size: 17px; }
+#suggested-songs { margin: 0; padding: 0; list-style: none; }
+#suggested-songs li { display: flex; align-items: center; gap: 6px; }
+#suggested-songs .suggested { display: flex; flex: 1; justify-content: flex-start; align-items: center; gap: 10px; min-width: 0; padding: 5px 6px; border: 0; background: none; text-align: left; }
+#suggested-songs .suggested:hover { background: var(--hover); }
+#suggested-songs .cover { width: 40px; height: 40px; }
+#suggested-songs .suggested > span { min-width: 0; }
+#suggested-songs .suggested span span, #suggested-songs small { display: block; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+#suggested-songs small { color: var(--muted); }
+.why { flex: none; color: var(--muted); }
+#tip { position: fixed; z-index: 11; max-width: 340px; padding: 8px 11px; background: var(--bg); border: 1px solid var(--line); border-radius: 8px; box-shadow: 0 8px 24px rgb(0 0 0 / 0.25); pointer-events: none; }
+#tip p { margin: 0; overflow-wrap: anywhere; }
+#tip p + p { margin-top: 5px; }

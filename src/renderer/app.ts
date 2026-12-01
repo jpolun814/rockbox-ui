@@ -19,6 +19,7 @@ import { showInfo } from './info.js';
 import { showMenu, showMenuUnder, type MenuItem } from './menu.js';
 import { Player, showArt } from './player.js';
 import { Smart } from './smart.js';
+import { Suggestions } from './suggestions.js';
 import { prefs, remember } from './prefs.js';
 
 declare global {
@@ -160,6 +161,17 @@ const smart = new Smart({
   newPlaylist: (name, paths) => madePlaylist(name, paths),
 });
 const backup = new Backup({ library: () => library });
+const suggestions = new Suggestions({
+  play: (list, index) => player.play(list, index),
+  add: (id, path) => {
+    const section = byId('suggestions');
+    const before = section.getBoundingClientRect().top;
+    void addToPlaylist(id, [path]).then(() => {
+      // The new line goes in above; keep the suggestions where the pointer is.
+      scroller.scrollTop += section.getBoundingClientRect().top - before;
+    });
+  },
+});
 
 const listening = new Listening({
   library: () => library,
@@ -545,6 +557,7 @@ function renderRows(): void {
   search.hidden = !library || ownPage();
   renderHistoryNote();
   if (!table) {
+    suggestions.show(null, '', null);
     shown = [];
     rowsElement.replaceChildren();
     byId('grid').replaceChildren();
@@ -580,6 +593,11 @@ function renderRows(): void {
   const covers = showCovers();
   rowsElement.replaceChildren(...shown.map((row, index) => rowElement(row, index, list, covers)));
   showEmpty();
+  const playlist = openPlaylist();
+  suggestions.show(library, playlist?.id ?? '',
+    playlist && writable(playlist) && !words.length && !repeatsOnly
+      ? playlist.entries.flatMap((e) => (e.path === null ? [] : [e.path]))
+      : null);
   // The heading's buttons act on what is listed, so a search with no matches leaves nothing to play.
   for (const id of ['play-all', 'shuffle-all', 'add-all']) byId<HTMLButtonElement>(id).disabled = !listed().length;
   markSelected();

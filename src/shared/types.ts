@@ -1,6 +1,7 @@
 /** Shapes passed between the file-handling side and the screens. Types only. */
 
 import type { Play } from './listening.js';
+import type { Suggestion } from './suggest.js';
 import type { Design, FontHeights } from './theme.js';
 
 /** A theme found on the card. */
@@ -193,10 +194,12 @@ export interface CardApi {
   /** Asks first, as it downloads the model. */
   turnOnSmart(): Promise<void>;
   pauseSmart(paused: boolean): Promise<void>;
-  /** Paths of the songs that best fit a description. */
   /** Listening eases off while a song is playing. */
   playingSmart(playing: boolean): void;
+  /** Paths of the songs that best fit a description. */
   searchSmart(text: string, count: number): Promise<string[]>;
+  /** Songs that would suit a playlist holding these paths. */
+  suggestSongs(paths: string[], count: number): Promise<Suggestion[]>;
   getUpdate(): Promise<UpdateState>;
   onUpdate(listener: (state: UpdateState) => void): void;
   /** Downloads, installs or opens the download page; resolves with any problem to show. */

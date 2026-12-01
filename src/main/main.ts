@@ -428,6 +428,7 @@ function registerHandlers(): void {
   ipcMain.handle('smart:on', () => turnOnSmart());
   ipcMain.handle('smart:pause', (_event, paused: boolean) => smart.setPaused(paused));
   ipcMain.handle('smart:search', (_event, text: string, count: number) => smart.search(String(text).slice(0, 300), count));
+  ipcMain.handle('smart:suggest', (_event, paths: string[], count: number) => smart.suggest(paths, count));
   ipcMain.handle('update:get', () => updateState());
   ipcMain.handle('update:take', async () => {
     await rating;

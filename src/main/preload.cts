@@ -18,6 +18,7 @@ const api: CardApi = {
   pauseSmart: (paused) => ipcRenderer.invoke('smart:pause', paused),
   playingSmart: (playing) => ipcRenderer.send('smart:playing', playing),
   searchSmart: (text, count) => ipcRenderer.invoke('smart:search', text, count),
+  suggestSongs: (paths, count) => ipcRenderer.invoke('smart:suggest', paths, count),
   getState: () => ipcRenderer.invoke('card:get'),
   onState: (listener) => {
     ipcRenderer.on('card:state', (_event, state: CardState) => listener(state));

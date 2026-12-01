@@ -118,6 +118,12 @@ Play counts and ratings belong to each file, so those of a removed copy are not 
 
 Different recordings or releases of a song are not treated as duplicates. For formats other than FLAC and MP3, only identical files are found.
 
+## Suggested songs
+
+Below a playlist, the app suggests songs from your card to add to it. Hover over the info icon beside one to see why: it may share an artist, album, genre, composer, label or period with songs already there.
+
+With smart playlists turned on, songs that have been listened to are also suggested for sounding like songs in the playlist.
+
 ## Smart playlists
 
 **Smart playlist** finds songs that sound like a description, such as "mellow acoustic, rainy evening". It uses the [LAION CLAP](https://github.com/LAION-AI/CLAP) sound model, which runs on your computer.

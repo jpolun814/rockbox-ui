@@ -9,6 +9,7 @@ import { fileURLToPath } from 'node:url';
 import { canHear } from '../core/clips.js';
 import { readSounds, writeSounds } from '../core/sounds.js';
 import { closest, nextToHear, PLACES, progress, type Sound } from '../shared/smart.js';
+import { suggest, type Suggestion } from '../shared/suggest.js';
 import type { SmartState, Track } from '../shared/types.js';
 import type { Answer, Ask } from './listener.js';
 
@@ -195,6 +196,16 @@ export class Smart {
     await this.load();
     const vector = await this.ask({ kind: 'describe', text });
     return closest(vector!, card.tracks, this.sounds, count).map((t) => t.path);
+  }
+
+  /** Songs for a playlist. Tags serve without the model; what has been heard adds to them. */
+  async suggest(paths: string[], count: number): Promise<Suggestion[]> {
+    const card = this.host.card();
+    if (!card) return [];
+    let sounds: ReadonlyMap<string, Sound> = new Map();
+    // A file of sounds that cannot be read is reported by the smart playlist page.
+    if (await this.enabled()) await this.open(card.root).then(() => (sounds = this.sounds), () => {});
+    return suggest(paths, card.tracks, sounds, count);
   }
 
   private async load(): Promise<void> {
