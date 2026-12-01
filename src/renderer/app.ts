@@ -203,10 +203,7 @@ const duplicates = new Duplicates({
     renderHeader();
     duplicates.render();
   },
-  blocked: () =>
-    changes().length ? 'Save or discard your playlist changes first.'
-    : library && !library.canRemove ? 'Removing from this card is switched off.'
-    : null,
+  blocked: () => (changes().length ? 'Save or discard your playlist changes first.' : null),
   remove: async (choices) => {
     // Let go of any file that is about to be deleted.
     player.stop();
@@ -437,7 +434,7 @@ function renderHistoryNote(): void {
     : '';
   byId('history-note').hidden = !text || ownPage() || !!gridKind();
   byId('history-text').textContent = text;
-  byId('history-on').hidden = !library?.hasDatabase || !!library.recording || !library.canSave;
+  byId('history-on').hidden = !library?.hasDatabase || !!library.recording;
 }
 
 /** What to say, and offer, when a list has nothing in it. */
@@ -745,14 +742,12 @@ function renderPending(): void {
   const unsaved = pending.length > 0;
   window.card.setUnsaved(unsaved);
   byId('pending').hidden = !unsaved && !notice;
-  const blocked = library && !library.canSave;
   byId('pending-text').textContent = !unsaved ? notice
-    : `${notice ? `${notice} ` : ''}Not saved yet: ${pending.map(describe).join('; ')}.${
-      blocked ? ' Saving to this card is switched off.' : ''}`;
+    : `${notice ? `${notice} ` : ''}Not saved yet: ${pending.map(describe).join('; ')}.`;
   byId('undo').hidden = !history.length;
   byId('discard').hidden = !unsaved;
   byId('save').hidden = !unsaved;
-  byId<HTMLButtonElement>('save').disabled = !library?.canSave || saving;
+  byId<HTMLButtonElement>('save').disabled = !library || saving;
 }
 
 function tell(message: string): void {
@@ -1068,7 +1063,7 @@ async function fixMissing(): Promise<void> {
 
 async function save(): Promise<void> {
   const pending = changes();
-  if (!pending.length || saving || !library?.canSave) return;
+  if (!pending.length || saving || !library) return;
   saving = true;
   renderPending();
   const openName = openPlaylist()?.name;

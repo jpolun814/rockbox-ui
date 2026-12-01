@@ -5,18 +5,18 @@ import { oneVersionEach, songKey } from '../shared/versions.js';
 const key = (title: string, artist = 'A') => songKey({ title, artist });
 
 test('versions of a song are one song', () => {
-  assert.equal(key('Tornado Warnings (Strings Version)'), key('Tornado Warnings'));
-  assert.equal(key('Zanzibar (Album Version)'), key('zanzibar'));
-  assert.equal(key('Mrs. Robinson - Remastered 2011'), key('Mrs. Robinson'));
-  assert.equal(key('Get Lucky (feat. Pharrell Williams)', 'Daft Punk feat. Pharrell Williams'), key('Get Lucky', 'Daft Punk'));
-  assert.equal(key('2 Minutes ’Til New Years'), key("2 Minutes 'Til New Years"));
+  assert.equal(key('Paper Boats (Strings Version)'), key('Paper Boats'));
+  assert.equal(key('Lanterns (Album Version)'), key('lanterns'));
+  assert.equal(key('Dr. Marigold - Remastered 2011'), key('Dr. Marigold'));
+  assert.equal(key('Night Train (feat. Guest)', 'The Band feat. Guest'), key('Night Train', 'The Band'));
+  assert.equal(key('Five ’Til Noon'), key("Five 'Til Noon"));
 });
 
 test('different songs stay apart', () => {
   assert.notEqual(key('Interlude (Pt. 1)'), key('Interlude (Pt. 2)'));
-  assert.notEqual(key('(I Wanted) Summer With You'), key('Summer With You'));
+  assert.notEqual(key('(All Along) The River'), key('The River'));
   assert.notEqual(key('Up - Down'), key('Up'));
-  assert.notEqual(key('White Christmas', 'A'), key('White Christmas', 'B'));
+  assert.notEqual(key('Home', 'A'), key('Home', 'B'));
 });
 
 test('keeps the first of each', () => {

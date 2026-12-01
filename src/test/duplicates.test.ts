@@ -4,8 +4,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { afterEach, beforeEach, test } from 'node:test';
 import { findDuplicates } from '../core/duplicates.js';
-import { canRemove, planRemoval, removeDuplicates } from '../core/remove.js';
-import { PRACTICE_MARKER } from '../core/save.js';
+import { planRemoval, removeDuplicates } from '../core/remove.js';
 import type { DuplicateChoice } from '../shared/types.js';
 
 let root = '';
@@ -55,7 +54,6 @@ test('copies are found whatever their tags, and different sound is kept apart', 
 });
 
 test('removing repoints playlists first, drops the repeat it would make, and backs up', async () => {
-  await write(PRACTICE_MARKER, 'x');
   const plan = await planRemoval(root, [await choice()]);
   assert.deepEqual(plan.summary.sort(), [
     '"Mix": 1 entry switched to the kept copy, 1 repeat removed',
@@ -79,8 +77,4 @@ test('refuses unsafe removals', async () => {
 
   await write('Elsewhere/stray.m3u', '/loose.flac\n');
   await assert.rejects(planRemoval(root, [good]), /cannot be updated safely/);
-});
-
-test('removal is on for an ordinary card', async () => {
-  assert.equal(await canRemove(root), true);
 });

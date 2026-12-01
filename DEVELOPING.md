@@ -38,17 +38,13 @@ Themes are written only to `.rockbox/themes` and `.rockbox/wps`, and never over 
 - `npm run practice` opens a stand-in made from the connected card (your playlists and song names, silence for audio). It is kept in `%LOCALAPPDATA%\rockbox-ui-practice-card`, or in your home folder outside Windows; delete it to start over.
 - `node scripts/fake-card.mjs <empty folder>` makes a small pretend card. Open it with "Choose folder…".
 
-## Safety switches
-
-Saving and removing can each be switched off for real cards, by the `REAL_CARD_…` constants in `src/core`, until they have been tried on a practice card.
-
 ## Building and releasing
 
 `npm run dist` makes the installer for the system it runs on, in `release/`.
 
 On GitHub, `.github/workflows/build.yml` tests and builds on Windows, macOS and Linux for each push to `main` and each pull request. To publish a release:
 
-1. `npm version patch` (or `minor`, `major`). This updates the version, commits and tags it. For the first release of the current version, use `git tag -a v0.1.0 -m v0.1.0`.
+1. `npm version patch` (or `minor`, `major`). This updates the version, commits and tags it.
 2. `git push --follow-tags`
 
 Once all three builds pass, the installers appear on a new release named after the tag.

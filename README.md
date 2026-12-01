@@ -171,3 +171,11 @@ The designer is for 320 by 240 colour screens. The preview uses your player's fo
 **Where does the app look for playlists?** In the player's playlist folder, normally `Playlists` at the top of the card. If you changed it in Rockbox, the app follows your setting.
 
 **Which music formats work?** FLAC, MP3, AAC and ALAC (`.m4a`), Ogg Vorbis, Opus, WAV, AIFF, WavPack, Monkey's Audio, Musepack and WMA. Some of these cannot be played on the computer, but you can still organise them.
+
+## Feature requests and problems
+
+Open an issue on the project's **Issues** page.
+
+## License
+
+Free to use, copy and change, under the [MIT License](LICENSE).

@@ -3,7 +3,7 @@ import type { Track } from './types.js';
 
 /**
  * Words that mark a bracket, or what follows a dash, as naming a version rather than being
- * part of the title: "(Strings Version)" does, "(Pt. 2)" and "(I Wanted)" do not.
+ * part of the title: "(Strings Version)" does, "(Pt. 2)" and "(All Along)" do not.
  */
 const VERSION = /\b(version|strings|remaster(ed)?|live|acoustic|edit|mix|remix|mono|stereo|demo|instrumental|reprise|soundtrack|explicit|feat\.?|featuring|with|from)\b/i;
 

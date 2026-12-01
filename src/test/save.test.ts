@@ -7,7 +7,7 @@ import { knownPaths, readPlaylists } from '../core/library.js';
 import { albumsOf, artistsOf, isByArtist } from '../shared/browse.js';
 import type { Track } from '../shared/types.js';
 import { parsePlaylist, writePlaylist } from '../core/playlist.js';
-import { canSave, savePlaylists } from '../core/save.js';
+import { savePlaylists } from '../core/save.js';
 import {
   addSongs, describe, draftOf, isChanged, moveTo, nameProblem, removeRepeats, toChange, type Draft,
 } from '../shared/edit.js';
@@ -110,10 +110,6 @@ test('refuses to overwrite another playlist or write outside the folder', async 
   await assert.rejects(savePlaylists(folder, [toChange({ ...calm, name: '../escape' })], backup), /cannot contain/);
   await assert.rejects(savePlaylists(folder, [{ file: '../x.m3u8', base: '', name: 'x', entries: [] }], backup), /no longer on the card/);
   assert.equal(await text('Fav.m3u8'), FAV);
-});
-
-test('saving is on for an ordinary card', async () => {
-  assert.equal(await canSave(temp), true);
 });
 
 test('albums and artists group by album artist', () => {

@@ -129,10 +129,6 @@ export interface Library {
   playlists: Playlist[];
   /** Where the player keeps playlists, from the card's root. */
   playlistFolder: string;
-  /** False while saving to this card is switched off. */
-  canSave: boolean;
-  /** False while removing songs from this card is switched off. */
-  canRemove: boolean;
   /** True when the card is a drive that can be ejected. */
   canEject: boolean;
   /** True when the player has a database, where play counts and ratings are kept. */

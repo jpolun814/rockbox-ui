@@ -9,17 +9,7 @@ import { isAudio } from '../shared/formats.js';
 import type { DuplicateChoice, PlaylistChange } from '../shared/types.js';
 import { playlistFolder } from './rockbox.js';
 import { cardPath, parsePlaylist, pathKey } from './playlist.js';
-import { PRACTICE_MARKER, savePlaylists } from './save.js';
-
-/**
- * Turned on after the card's owner tried removal on the practice card. When off,
- * only a practice card can have songs removed.
- */
-const REAL_CARD_REMOVAL = true;
-
-export async function canRemove(root: string): Promise<boolean> {
-  return REAL_CARD_REMOVAL || stat(join(root, PRACTICE_MARKER)).then(() => true, () => false);
-}
+import { savePlaylists } from './save.js';
 
 export interface RemovalPlan {
   /** Paths from the card's root. */
@@ -115,7 +105,6 @@ export async function removeDuplicates(
   plan: RemovalPlan,
   backupFolder: string,
 ): Promise<string | null> {
-  if (!(await canRemove(root))) throw new Error('Removing songs from this card is switched off.');
   // Playlists first: if anything stops this, no song has been deleted yet.
   const backup = plan.changes.length
     ? await savePlaylists(join(root, await playlistFolder(root)), plan.changes, backupFolder)

@@ -1,20 +1,9 @@
 /** The only code that writes to a card. It writes playlist files and nothing else. */
-import { copyFile, mkdir, open, readdir, readFile, rename, rm, stat } from 'node:fs/promises';
+import { copyFile, mkdir, open, readdir, readFile, rename, rm } from 'node:fs/promises';
 import { extname, join } from 'node:path';
 import type { PlaylistChange } from '../shared/types.js';
 import { nameProblem } from '../shared/edit.js';
 import { parsePlaylist, writePlaylist } from './playlist.js';
-
-/**
- * Turned on after the card's owner tried saving on the practice card. When off,
- * only a practice card, which carries a marker file, can be saved to.
- */
-const REAL_CARD_SAVING = true;
-export const PRACTICE_MARKER = '.rockbox/rockbox-ui-practice';
-
-export async function canSave(root: string): Promise<boolean> {
-  return REAL_CARD_SAVING || stat(join(root, PRACTICE_MARKER)).then(() => true, () => false);
-}
 
 const TEMP = '.rockbox-ui-saving';
 const same = (a: string, b: string) => a.toLowerCase() === b.toLowerCase();

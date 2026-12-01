@@ -145,7 +145,7 @@ export class Listening {
         : '');
     byId('listen-note').hidden = !note;
     byId('listen-note-text').textContent = note;
-    byId('listen-log-on').hidden = !!problem || library.logging || this.restart || !library.canSave;
+    byId('listen-log-on').hidden = !!problem || library.logging || this.restart;
 
     const byPath = new Map(library.tracks.map((t) => [t.path.normalize('NFC').toLowerCase(), t]));
     const find = (path: string) => byPath.get(path.replace(/^\/(<[^>]*>\/)?/, '').normalize('NFC').toLowerCase());

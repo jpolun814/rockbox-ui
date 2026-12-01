@@ -326,7 +326,7 @@ export class Designer {
     const problem = nameProblem(design.name) ??
       (known && !known.editable ? 'The card already has a theme with this name.' : '');
     byId('theme-name-problem').textContent = problem;
-    byId<HTMLButtonElement>('theme-save').disabled = !!problem || !this.host.library()?.canSave;
+    byId<HTMLButtonElement>('theme-save').disabled = !!problem || !this.host.library();
     byId<HTMLButtonElement>('theme-undo').disabled = !this.history.length;
 
     for (const role of COLORS) input(`color-${role}`).value = design.colors[role].toLowerCase();

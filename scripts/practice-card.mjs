@@ -11,11 +11,12 @@ import { parseFile } from 'music-metadata';
 import { findDuplicates } from '../dist/core/duplicates.js';
 import { findCard } from '../dist/core/find-card.js';
 import { readLibrary } from '../dist/core/library.js';
-import { PRACTICE_MARKER } from '../dist/core/save.js';
 import { flac, makeFakeCard } from './fake-card.mjs';
 
 const target = join(process.env.LOCALAPPDATA ?? homedir(), 'rockbox-ui-practice-card');
 
+/** Says that a practice card was finished. */
+const PRACTICE_MARKER = '.rockbox/rockbox-ui-practice';
 // Changing this rebuilds practice cards made by earlier versions.
 const MARKER_TEXT = 'Practice card made by rockbox-ui, version 6.\n';
 

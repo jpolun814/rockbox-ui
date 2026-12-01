@@ -9,8 +9,8 @@ import { findCard, isCard } from '../core/find-card.js';
 import { LOGGING, RECORDING, setRating, turnOn } from '../core/history.js';
 import { readPlays } from '../core/playlog.js';
 import { knownPaths, readLibrary, readPlaylists } from '../core/library.js';
-import { canRemove, planRemoval, removeDuplicates } from '../core/remove.js';
-import { canSave, savePlaylists } from '../core/save.js';
+import { planRemoval, removeDuplicates } from '../core/remove.js';
+import { savePlaylists } from '../core/save.js';
 import { bitmap, cardFonts, cardThemes, fontBytes, nameState, openTheme, saveTheme } from '../core/theme.js';
 import { decodePlaylist, exportText, matchEntries } from '../core/transfer.js';
 import type { Design } from '../shared/theme.js';
@@ -99,9 +99,6 @@ async function watchCard(): Promise<void> {
 async function save(changes: PlaylistChange[], summary: string[]): Promise<SaveResult> {
   if (state.kind !== 'ready') return { kind: 'failed', message: 'The card is not connected.' };
   const { library } = state;
-  if (!(await canSave(library.root))) {
-    return { kind: 'failed', message: 'Saving to this card is switched off.' };
-  }
   const answer = await dialog.showMessageBox(window!, {
     message: `Save these changes to ${library.root}?`,
     detail: summary.join('\n'),
@@ -137,9 +134,6 @@ async function remove(choices: DuplicateChoice[]): Promise<SaveResult> {
   if (state.kind !== 'ready') return { kind: 'failed', message: 'The card is not connected.' };
   const { library } = state;
   const { root } = library;
-  if (!(await canRemove(root))) {
-    return { kind: 'failed', message: 'Removing songs from this card is switched off.' };
-  }
   let result: SaveResult;
   let planned: string[] = [];
   try {
@@ -254,7 +248,6 @@ function connected(): string {
 async function writeTheme(design: Design, picture: Uint8Array | null): Promise<SaveResult> {
   try {
     const root = connected();
-    if (!(await canSave(root))) return { kind: 'failed', message: 'Saving to this card is switched off.' };
     const existing = await nameState(root, design.name);
     const answer = await dialog.showMessageBox(window!, {
       message: existing === 'replace'
@@ -282,7 +275,6 @@ async function rate(paths: string[], value: number): Promise<SaveResult> {
   const write = async (): Promise<SaveResult> => {
     if (state.kind !== 'ready' || ejecting) return { kind: 'failed', message: 'The card is not connected.' };
     const { library } = state;
-    if (!(await canSave(library.root))) return { kind: 'failed', message: 'Saving to this card is switched off.' };
     const backup = databaseBackups.get(library.root)
       ?? join(app.getPath('userData'), 'database-backups', new Date().toISOString().replace(/[:.]/g, '-'));
     databaseBackups.set(library.root, backup);
@@ -311,7 +303,6 @@ async function switchOn(setting: keyof typeof SWITCHES): Promise<SaveResult> {
   const { ask, name, done } = SWITCHES[setting];
   try {
     const root = connected();
-    if (!(await canSave(root))) return { kind: 'failed', message: 'Saving to this card is switched off.' };
     const answer = await dialog.showMessageBox(window!, {
       message: ask,
       detail: `This turns on "${name}" from the next time the player starts, `
@@ -407,7 +398,6 @@ function busy(): string | null {
 
 async function turnOnSmart(): Promise<void> {
   const root = connected();
-  if (!(await canSave(root))) throw new Error('Saving to this card is switched off.');
   const answer = await dialog.showMessageBox(window!, {
     message: 'Turn on smart playlists?',
     detail: 'A sound model of about 205 MB is downloaded once from huggingface.co. It runs on this computer; '
