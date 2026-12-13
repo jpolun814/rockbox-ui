@@ -46,12 +46,15 @@ Themes are written only to `.rockbox/themes` and `.rockbox/wps`, and never over 
 
 `npm run dist` makes the installer for the system it runs on, in `release/`.
 
-On GitHub, `.github/workflows/build.yml` tests and builds on Windows, macOS and Linux for each push to `main` and each pull request. To publish a release:
+On GitHub, `.github/workflows/build.yml` tests and builds on Windows, macOS and Linux for each push to `main` and each pull request.
 
-1. `npm version patch` (or `minor`, `major`). This updates the version, commits and tags it.
-2. `git push --follow-tags`
+To publish a release, run the **Build** workflow on `main` from the Actions tab with **release** set to patch, minor or major, or:
 
-Once all three builds pass, the installers appear on a new release named after the tag.
+```
+gh workflow run build.yml --ref main -f release=minor
+```
+
+The workflow counts up from the newest release tag, so the version is never set by hand: `package.json` stays at `0.0.0`. Once all three builds pass, it creates the tag and the release. A version that already exists is never changed or replaced; to fix a release, publish a new one.
 
 ## Backup
 

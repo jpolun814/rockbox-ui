@@ -1,16 +1,47 @@
 # Tests the app and makes its installers on Windows, macOS and Linux.
-# Pushing a version tag, such as v0.1.0, also publishes them as a GitHub release.
+# Running it by hand with "release" set also publishes them as a new GitHub release.
+# The version number is worked out here, and a release is never changed once made.
 name: Build
 on:
   push:
     branches: [main]
-    tags: ['v*']
   pull_request:
   workflow_dispatch:
+    inputs:
+      release:
+        description: Publish a new release
+        type: choice
+        options: ['no', patch, minor, major]
+        default: 'no'
 permissions:
   contents: read
+# One release at a time, so that two cannot take the same number.
+concurrency:
+  group: ${{ (inputs.release && inputs.release != 'no') && 'release' || github.run_id }}
+  cancel-in-progress: false
 jobs:
+  version:
+    runs-on: ubuntu-latest
+    outputs:
+      number: ${{ steps.next.outputs.number }}
+    steps:
+      - uses: actions/checkout@v7
+      - name: Work out the new version
+        id: next
+        if: inputs.release && inputs.release != 'no'
+        env:
+          KIND: ${{ inputs.release }}
+        run: |
+          if [ "$GITHUB_REF" != refs/heads/main ]; then
+            echo "::error::Releases are made from main."
+            exit 1
+          fi
+          number="$(node scripts/next-version.mjs "$KIND")"
+          echo "number=$number" >> "$GITHUB_OUTPUT"
+          echo "Releasing $number"
+
   build:
+    needs: version
     strategy:
       fail-fast: false
       matrix:
@@ -22,15 +53,10 @@ jobs:
         with:
           node-version: 26
           cache: npm
-      - name: Check the tag matches the version in package.json
-        if: startsWith(github.ref, 'refs/tags/v')
+      - name: Set the version being released
+        if: needs.version.outputs.number
         shell: bash
-        run: |
-          version="v$(node -p "require('./package.json').version")"
-          if [ "$version" != "$GITHUB_REF_NAME" ]; then
-            echo "::error::Tag $GITHUB_REF_NAME does not match package.json ($version)"
-            exit 1
-          fi
+        run: npm version "${{ needs.version.outputs.number }}" --no-git-tag-version
       - run: npm ci
       - run: npm test
       - run: npm run dist
@@ -46,9 +72,9 @@ jobs:
           if-no-files-found: error
 
   release:
-    # Only for version tags, and only once all three systems have built.
-    if: startsWith(github.ref, 'refs/tags/v')
-    needs: build
+    # Only when asked for, and only once all three systems have built.
+    if: needs.version.outputs.number
+    needs: [version, build]
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -62,9 +88,11 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
+          TAG: v${{ needs.version.outputs.number }}
         run: |
-          if gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1; then
-            gh release upload "$GITHUB_REF_NAME" installers/* --clobber
-          else
-            gh release create "$GITHUB_REF_NAME" installers/* --verify-tag --title "$GITHUB_REF_NAME" --generate-notes
+          # A version that exists is never touched.
+          if gh release view "$TAG" >/dev/null 2>&1 || gh api "repos/$GH_REPO/git/ref/tags/$TAG" >/dev/null 2>&1; then
+            echo "::error::$TAG already exists."
+            exit 1
           fi
+          gh release create "$TAG" installers/* --target "$GITHUB_SHA" --title "$TAG" --generate-notes
