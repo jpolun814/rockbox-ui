@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { afterEach, beforeEach, test } from 'node:test';
 import { findDuplicates } from '../core/duplicates.js';
-import { planRemoval, removeDuplicates } from '../core/remove.js';
+import { planRemoval, removeDuplicates, restoreRemoval } from '../core/remove.js';
 import type { DuplicateChoice } from '../shared/types.js';
 
 let root = '';
@@ -60,13 +60,35 @@ test('removing repoints playlists first, drops the repeat it would make, and bac
     '"Old": 1 entry switched to the kept copy',
   ]);
   const backup = join(root, 'backup');
-  await removeDuplicates(root, plan, backup);
+  await removeDuplicates(root, plan, backup, join(root, '.kept'));
   assert.equal(await read('Playlists/Mix.m3u8'), '/<microSD0>/Album/01.flac\n/<microSD0>/Album/02.flac\n');
   assert.equal(await read('Playlists/Old.m3u8'), '/<microSD0>/Album/01.flac\n');
   assert.equal(await readFile(join(backup, 'Mix.m3u8'), 'utf8'), MIX);
   assert.deepEqual((await readdir(join(root, 'Album'))).sort(), ['01.flac', '02.flac']);
   assert.deepEqual(await readdir(join(root, 'Other')), []);
   assert.ok(!(await readdir(root)).includes('loose.flac'));
+});
+
+test('a removal can be undone, keeping playlists changed since', async () => {
+  const before = await readFile(join(root, 'loose.flac'));
+  const old = await read('Playlists/Old.m3u8');
+  const { removal, problem } = await removeDuplicates(
+    root, await planRemoval(root, [await choice()]), join(root, '.backup'), join(root, '.kept'));
+  assert.equal(problem, null);
+  await write('Playlists/Old.m3u8', '/<microSD0>/Album/02.flac\n');
+
+  assert.deepEqual(await restoreRemoval(root, removal), { changed: ['Old.m3u8'] });
+  assert.deepEqual(await readFile(join(root, 'loose.flac')), before);
+  assert.deepEqual(await readdir(join(root, 'Other')), ['retagged.flac']);
+  assert.equal(await read('Playlists/Mix.m3u8'), MIX);
+  assert.notEqual(await read('Playlists/Old.m3u8'), old);
+});
+
+test('undo will not write over a different file', async () => {
+  const { removal } = await removeDuplicates(
+    root, await planRemoval(root, [await choice()]), join(root, '.backup'), join(root, '.kept'));
+  await write('loose.flac', song(2, 'Something else'));
+  await assert.rejects(restoreRemoval(root, removal), /another file/);
 });
 
 test('refuses unsafe removals', async () => {

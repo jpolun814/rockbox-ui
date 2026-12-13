@@ -1,15 +1,16 @@
 /**
  * The only code that deletes songs from a card. A song goes only while another copy of it
  * stays, and only after every playlist that used it points at that copy instead.
- * Nothing outside the card is touched.
+ * Each song is first copied to the computer, so that a removal can be undone.
  */
-import { readdir, readFile, rm, stat } from 'node:fs/promises';
-import { extname, join, posix } from 'node:path';
+import { createHash } from 'node:crypto';
+import { mkdir, readdir, readFile, rename, rm, stat, utimes } from 'node:fs/promises';
+import { dirname, extname, join, posix } from 'node:path';
 import { isAudio } from '../shared/formats.js';
 import type { DuplicateChoice, PlaylistChange } from '../shared/types.js';
 import { playlistFolder } from './rockbox.js';
 import { cardPath, parsePlaylist, pathKey } from './playlist.js';
-import { savePlaylists } from './save.js';
+import { savePlaylists, writeFlushed } from './save.js';
 
 export interface RemovalPlan {
   /** Paths from the card's root. */
@@ -19,7 +20,7 @@ export interface RemovalPlan {
   summary: string[];
 }
 
-async function playlistFiles(root: string, folder = ''): Promise<string[]> {
+export async function playlistFiles(root: string, folder = ''): Promise<string[]> {
   const found: string[] = [];
   for (const item of await readdir(join(root, folder), { withFileTypes: true })) {
     if (item.name.startsWith('.') || item.name.toLowerCase() === 'system volume information') continue;
@@ -99,16 +100,96 @@ export async function planRemoval(root: string, choices: readonly DuplicateChoic
   return { files, changes, summary };
 }
 
-/** Returns where the old playlists were backed up, or null if none needed changing. */
+/** What it takes to undo a removal. */
+export interface Removal {
+  /** Where the copies of the removed songs are, on the computer. */
+  folder: string;
+  files: { path: string; mtimeMs: number; hash: string }[];
+  /** Each playlist that changed, as it was and as it was left. */
+  playlists: { file: string; before: string; after: string }[];
+}
+
+const hashOf = (data: Buffer) => createHash('sha256').update(data).digest('hex');
+const read = (path: string) => readFile(path).catch(() => null);
+
+/**
+ * Copies the songs to `keep`, updates the playlists, then deletes the songs.
+ * Throws while nothing has been deleted. After that, a failure is reported in
+ * `problem`, so that what did happen can still be undone.
+ */
 export async function removeDuplicates(
   root: string,
   plan: RemovalPlan,
-  backupFolder: string,
-): Promise<string | null> {
+  playlistBackup: string,
+  keep: string,
+): Promise<{ removal: Removal; problem: string | null }> {
+  const files: Removal['files'] = [];
+  for (const path of plan.files) {
+    const data = await readFile(join(root, path));
+    const { mtimeMs } = await stat(join(root, path));
+    const copy = join(keep, path);
+    await mkdir(dirname(copy), { recursive: true });
+    await writeFlushed(copy, data);
+    const hash = hashOf(data);
+    if (hashOf(await readFile(copy)) !== hash) throw new Error(`Could not keep a copy of "${path}".`);
+    files.push({ path, mtimeMs, hash });
+  }
+
   // Playlists first: if anything stops this, no song has been deleted yet.
-  const backup = plan.changes.length
-    ? await savePlaylists(join(root, await playlistFolder(root)), plan.changes, backupFolder)
-    : null;
-  for (const file of plan.files) await rm(join(root, file));
-  return backup;
+  const folder = join(root, await playlistFolder(root));
+  if (plan.changes.length) await savePlaylists(folder, plan.changes, playlistBackup);
+  const playlists: Removal['playlists'] = [];
+  for (const { file, base } of plan.changes) {
+    playlists.push({ file: file!, before: base!, after: await readFile(join(folder, file!), 'utf8') });
+  }
+
+  let problem: string | null = null;
+  try {
+    for (const path of plan.files) await rm(join(root, path));
+  } catch (error) {
+    problem = (error as Error).message;
+  }
+  return { removal: { folder: keep, files, playlists }, problem };
+}
+
+/**
+ * Puts the removed songs and the old playlists back. A playlist that has been
+ * changed since is left alone and named in the result.
+ */
+export async function restoreRemoval(root: string, removal: Removal): Promise<{ changed: string[] }> {
+  for (const { path, mtimeMs, hash } of removal.files) {
+    const target = join(root, path);
+    const there = await read(target);
+    if (there) {
+      if (hashOf(there) !== hash) throw new Error(`There is another file at "${path}" now.`);
+      continue;
+    }
+    const data = await readFile(join(removal.folder, path));
+    if (hashOf(data) !== hash) throw new Error(`The copy of "${path}" on the computer has changed.`);
+    await mkdir(dirname(target), { recursive: true });
+    // Beside the target first, so a full or pulled card leaves no half a song.
+    const temp = join(dirname(target), '.rockbox-ui-restoring');
+    try {
+      await writeFlushed(temp, data);
+      await rename(temp, target);
+    } finally {
+      await rm(temp, { force: true });
+    }
+    await utimes(target, new Date(), new Date(mtimeMs));
+  }
+
+  const folder = join(root, await playlistFolder(root));
+  const changed: string[] = [];
+  for (const { file, before, after } of removal.playlists) {
+    const now = (await read(join(folder, file)))?.toString('utf8');
+    if (now === before) continue;
+    if (now !== after) {
+      changed.push(file);
+      continue;
+    }
+    const temp = join(folder, '.rockbox-ui-restoring');
+    await writeFlushed(temp, before);
+    await rename(temp, join(folder, file));
+  }
+  return { changed };
 }

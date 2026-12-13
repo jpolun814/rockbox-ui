@@ -7,7 +7,7 @@ import type { Track } from '../shared/types.js';
 
 const track = (path: string, more: Partial<Track> = {}): Track => ({
   path, title: path, artist: 'A', album: 'One', albumArtist: 'A', trackNo: null, discNo: null, duration: 61.4,
-  readable: true, genres: [], year: null, composer: '', label: '', added: 0, size: 1, format: 'FLAC',
+  readable: true, genres: [], year: null, composer: '', label: '', added: 0, modified: 0, size: 1, format: 'FLAC',
   sampleRate: null, bitDepth: null, bitrate: null, ...more,
 });
 const [a, b, c, d] = ['a', 'b', 'c', 'd'].map((p) => track(p)) as [Track, Track, Track, Track];

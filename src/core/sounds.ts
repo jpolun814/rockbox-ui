@@ -5,8 +5,9 @@
 import { open, readFile, rename } from 'node:fs/promises';
 import { join } from 'node:path';
 import { SIZE, type Sound } from '../shared/smart.js';
+import { FOLDER, makeFolder, SOUNDS } from './card-files.js';
 
-export const FILE = '.rockbox/rockbox-ui-sounds.bin';
+export const FILE = `${FOLDER}/${SOUNDS}`;
 /** Numbers from another model, or heard another way, mean nothing here. */
 export const MODEL = 'larger_clap_music_and_speech q8, 1';
 
@@ -43,6 +44,7 @@ export async function writeSounds(root: string, sounds: ReadonlyMap<string, Soun
   songs.forEach(([, sound], index) => {
     for (let i = 0; i < SIZE; i++) numbers.writeFloatLE(sound.vector[i]!, (index * SIZE + i) * 4);
   });
+  await makeFolder(root);
   const target = join(root, FILE);
   // Whole or not at all: hours of listening are in it.
   const handle = await open(`${target}.new`, 'w');

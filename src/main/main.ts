@@ -1,21 +1,26 @@
 import { app, BrowserWindow, dialog, ipcMain, Menu, powerMonitor, protocol, shell } from 'electron';
 import { mkdir, readFile, stat, statfs, writeFile } from 'node:fs/promises';
-import { basename, extname, isAbsolute, join, relative } from 'node:path';
+import { basename, dirname, extname, isAbsolute, join, relative } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { backupFolder, planBackup, runBackup } from '../core/backup.js';
+import { applyChanges, findChanges, loadTracks, saveTracks } from '../core/cache.js';
+import { cardFile, MARKS, writeCardFile } from '../core/card-files.js';
 import { findDuplicates } from '../core/duplicates.js';
 import { eject } from '../core/eject.js';
 import { findCard, isCard } from '../core/find-card.js';
-import { LOGGING, RECORDING, setRating, turnOn } from '../core/history.js';
+import { AUTOUPDATE, LOGGING, RECORDING, setRating, turnOn } from '../core/history.js';
 import { readPlays } from '../core/playlog.js';
-import { knownPaths, readLibrary, readPlaylists } from '../core/library.js';
-import { planRemoval, removeDuplicates } from '../core/remove.js';
+import { planTags, readTags, writeHeader, type HeaderChange } from '../core/flac.js';
+import { assemble, knownPaths, readLibrary, readPlaylists, readTrack } from '../core/library.js';
+import { renamedPath, renameSong } from '../core/rename.js';
+import { planRemoval, removeDuplicates, restoreRemoval } from '../core/remove.js';
 import { savePlaylists } from '../core/save.js';
-import { bitmap, cardFonts, cardThemes, fontBytes, nameState, openTheme, saveTheme } from '../core/theme.js';
+import { bitmap, cardFonts, cardThemes, fontBytes, openTheme, saveTheme } from '../core/theme.js';
 import { decodePlaylist, exportText, matchEntries } from '../core/transfer.js';
+import { albumKey } from '../shared/browse.js';
 import type { Design } from '../shared/theme.js';
-import type { BackupState, CardState, DuplicateChoice, ImportedEntry, PlaylistChange, SaveResult } from '../shared/types.js';
-import { coverFor, forgetCovers } from './art.js';
+import type { BackupState, CardState, DuplicateChoice, ImportedEntry, PlaylistChange, SaveResult, SongEdit, Track, UndoResult } from '../shared/types.js';
+import { coverFor, forgetCovers, hasOwnCover, loadOwnCovers, prepareCover, setOwnCovers } from './art.js';
 import { serveAudio } from './serve-audio.js';
 import { Smart } from './smart.js';
 import { takeUpdate, updateState, watchForUpdates } from './update.js';
@@ -38,12 +43,16 @@ let unsaved = false;
 /** Reading the whole card, or letting go of it: no time for anything else. */
 let scanning = false;
 let ejecting = false;
+/** Settles once a card shown from the saved copy has been compared with what is on it. */
+let checked: Promise<unknown> = Promise.resolve();
+let checking = false;
 
 const smart = new Smart({
   card: () => (state.kind === 'ready' ? state.library : null),
   busy: () =>
     ejecting ? 'for the card to be ejected'
     : backingUp ? 'for the backup to finish'
+    : checking ? 'for the card to be checked'
     : scanning ? 'for the duplicate check to finish'
     : powerMonitor.isOnBatteryPower() ? 'for the computer to be plugged in'
     : null,
@@ -54,26 +63,59 @@ const smart = new Smart({
 function publish(next: CardState): void {
   state = next;
   window?.webContents.send('card:state', state);
+  if (next.kind === 'ready') remember(next.library.root, next.library.tracks);
+}
+
+/** Writes to the card in turn with everything else, and not while it is being copied. */
+function writeCard(job: () => Promise<unknown>): void {
+  void inTurn(async () => {
+    if (!backingUp) await job();
+  }).catch(() => {});
+}
+
+/** Keeps the card's list of songs up with what is shown. Losing it only costs a slower start. */
+function remember(root: string, tracks: readonly Track[]): void {
+  writeCard(() => saveTracks(root, tracks));
 }
 
 const currentRoot = (): string | null => (state.kind === 'ready' ? state.library.root : null);
 
-async function load(root: string): Promise<void> {
+/** Reads what has changed on a card shown from the saved copy, and shows that too. */
+async function check(root: string): Promise<void> {
+  if (state.kind !== 'ready' || state.library.root !== root) return;
+  const changes = await findChanges(root, state.library.tracks);
+  // A card pulled out halfway would seem to have lost its songs.
+  if (!changes.read.length && !changes.gone.length) return;
+  if (!(await isCard(root)) || currentRoot() !== root || state.kind !== 'ready') return;
+  forgetCovers();
+  publish({ kind: 'ready', library: await assemble(root, applyChanges(state.library.tracks, changes)) });
+}
+
+async function load(root: string, fresh = false): Promise<void> {
   if (loading) return;
   loading = true;
   try {
-    let shown = 0;
-    publish({ kind: 'loading', root, done: 0, total: 0 });
-    forgetCovers();
-    const library = await readLibrary(root, (done, total) => {
-      if (done - shown >= 25 || done === total) {
-        shown = done;
-        publish({ kind: 'loading', root, done, total });
-      }
-    });
-    publish({ kind: 'ready', library });
+    await loadOwnCovers(root);
+    const saved = fresh ? null : await loadTracks(root);
+    if (saved) {
+      publish({ kind: 'ready', library: await assemble(root, saved) });
+      checking = true;
+      checked = inTurn(() => check(root))
+        // The list stays as saved; Rescan reads the card again.
+        .catch(() => {})
+        .finally(() => (checking = false));
+    } else {
+      let shown = 0;
+      publish({ kind: 'loading', root, done: 0, total: 0 });
+      const library = await readLibrary(root, (done, total) => {
+        if (done - shown >= 25 || done === total) {
+          shown = done;
+          publish({ kind: 'loading', root, done, total });
+        }
+      });
+      publish({ kind: 'ready', library });
+    }
     smart.start();
-    await readPlays(root, join(app.getPath('userData'), 'listening', 'playback-log.txt')).catch(() => {});
   } catch (error) {
     publish({ kind: 'error', message: `Could not read ${root}: ${(error as Error).message}` });
   } finally {
@@ -95,89 +137,214 @@ async function watchCard(): Promise<void> {
   setTimeout(watchCard, 2000);
 }
 
-/** Shows what will change, then writes it. */
-async function save(changes: PlaylistChange[], summary: string[]): Promise<SaveResult> {
+async function save(changes: PlaylistChange[]): Promise<SaveResult> {
   if (state.kind !== 'ready') return { kind: 'failed', message: 'The card is not connected.' };
   const { library } = state;
-  const answer = await dialog.showMessageBox(window!, {
-    message: `Save these changes to ${library.root}?`,
-    detail: summary.join('\n'),
-    buttons: ['Save', 'Cancel'],
-    defaultId: 0,
-    cancelId: 1,
-  });
-  if (answer.response !== 0) return { kind: 'cancelled' };
-  const stamp = new Date().toISOString().replace(/[:.]/g, '-');
   let result: SaveResult;
   try {
     const backup = await savePlaylists(
       join(library.root, library.playlistFolder),
       changes,
-      join(app.getPath('userData'), 'playlist-backups', stamp),
+      join(app.getPath('userData'), 'playlist-backups', stampNow()),
     );
     result = { kind: 'saved', backup };
   } catch (error) {
     result = { kind: 'failed', message: (error as Error).message };
   }
   // Show what is really on the card now, without rereading every song.
-  try {
-    const known = knownPaths(library.tracks.map((t) => t.path));
-    publish({ kind: 'ready', library: { ...library, playlists: await readPlaylists(library.root, library.playlistFolder, known) } });
-  } catch {
-    publish({ kind: 'none' });
-  }
+  await reshow(library.root, library.tracks);
   return result;
 }
 
-/** Shows exactly which files will go and what happens to playlists, then does it. */
-async function remove(choices: DuplicateChoice[]): Promise<SaveResult> {
+const stampNow = () => new Date().toISOString().replace(/[:.]/g, '-');
+
+/**
+ * Publishes these songs with the playlists read again. Only the songs named in
+ * `doubtful` are looked for, and left out if gone: checking them all is slow on a card.
+ */
+async function reshow(root: string, songs: readonly Track[], doubtful: readonly string[] = []): Promise<void> {
+  if (state.kind !== 'ready') return;
+  const { library } = state;
+  try {
+    const gone = new Set<string>();
+    for (const path of doubtful) {
+      if (!(await stat(join(root, path)).then(() => true, () => false))) gone.add(path);
+    }
+    const tracks = songs.filter((t) => !gone.has(t.path));
+    const playlists = await readPlaylists(root, library.playlistFolder, knownPaths(tracks.map((t) => t.path)));
+    publish({ kind: 'ready', library: { ...library, tracks, playlists } });
+  } catch {
+    publish({ kind: 'none' });
+  }
+}
+
+/** How to take back the last removal or edit, while that can still be done. */
+let lastChange: { root: string; undo: () => Promise<string[]> } | null = null;
+
+async function remove(choices: DuplicateChoice[]): Promise<SaveResult | { kind: 'cancelled' }> {
   if (state.kind !== 'ready') return { kind: 'failed', message: 'The card is not connected.' };
   const { library } = state;
   const { root } = library;
   let result: SaveResult;
   let planned: string[] = [];
   try {
-    const plan = await planRemoval(root, choices);
-    const shown = plan.files.slice(0, 15);
-    if (plan.files.length > shown.length) shown.push(`and ${plan.files.length - shown.length} more`);
+    const stamp = stampNow();
+    const { files } = await planRemoval(root, choices);
+    const count = `${files.length} extra ${files.length === 1 ? 'copy' : 'copies'}`;
     const answer = await dialog.showMessageBox(window!, {
-      type: 'warning',
-      message: `Delete ${plan.files.length} ${plan.files.length === 1 ? 'file' : 'files'} from ${root}?`,
-      // The buttons say what they do.
-      detail: [
-        shown.join('\n'),
-        plan.summary.length ? `Playlists:\n${plan.summary.join('\n')}` : 'No playlist needs changing.',
-        'One copy of each song is kept. Deleted files cannot be recovered.',
-      ].join('\n\n'),
-      buttons: [`Delete ${plan.files.length} ${plan.files.length === 1 ? 'file' : 'files'}`, 'Cancel'],
+      message: `Remove ${count} from the card?`,
+      detail: 'One copy of each song stays. You can undo this.',
+      buttons: ['Remove', 'Cancel'],
       defaultId: 1,
       cancelId: 1,
     });
     if (answer.response !== 0) return { kind: 'cancelled' };
+    // Checked again, as the card may have changed while the question was open.
+    const plan = await planRemoval(root, choices);
     planned = plan.files;
-    // Check once more: the card may have changed while the question was open.
-    const stamp = new Date().toISOString().replace(/[:.]/g, '-');
-    const backup = await removeDuplicates(
+    const { removal, problem } = await removeDuplicates(
       root,
-      await planRemoval(root, choices),
+      plan,
       join(app.getPath('userData'), 'playlist-backups', stamp),
+      join(app.getPath('userData'), 'removed-songs', stamp),
     );
-    result = { kind: 'saved', backup };
+    const gone = library.tracks.filter((t) => plan.files.includes(t.path));
+    lastChange = {
+      root,
+      undo: async () => {
+        const { changed } = await restoreRemoval(root, removal);
+        if (state.kind === 'ready') {
+          const paths = new Set(state.library.tracks.map((t) => t.path));
+          const back = gone.filter((t) => !paths.has(t.path));
+          await reshow(root, [...state.library.tracks, ...back], back.map((t) => t.path));
+        }
+        return changed;
+      },
+    };
+    result = problem ? { kind: 'failed', message: problem } : { kind: 'saved', backup: removal.folder };
   } catch (error) {
     result = { kind: 'failed', message: (error as Error).message };
   }
   // Show what is really on the card now.
+  await reshow(root, library.tracks, planned);
+  return result;
+}
+
+async function undo(): Promise<UndoResult> {
+  if (state.kind !== 'ready' || ejecting) return { kind: 'failed', message: 'The card is not connected.' };
+  if (lastChange?.root !== state.library.root) return { kind: 'failed', message: 'There is nothing to undo.' };
+  if (backingUp) return { kind: 'failed', message: 'Wait for the backup to finish, or stop it first.' };
   try {
-    const gone = new Set<string>();
-    for (const path of planned) {
-      if (!(await stat(join(root, path)).then(() => true, () => false))) gone.add(path);
-    }
-    const tracks = library.tracks.filter((t) => !gone.has(t.path));
-    const playlists = await readPlaylists(root, library.playlistFolder, knownPaths(tracks.map((t) => t.path)));
-    publish({ kind: 'ready', library: { ...library, tracks, playlists } });
-  } catch {
-    publish({ kind: 'none' });
+    const changed = await lastChange.undo();
+    lastChange = null;
+    return { kind: 'restored', changed };
+  } catch (error) {
+    return { kind: 'failed', message: (error as Error).message };
   }
+}
+
+let artVersion = 0;
+
+/** Reads changed songs again, under their new paths if `renamed`. The rest stay as they were. */
+async function reread(root: string, paths: readonly string[], renamed: ReadonlyMap<string, string> = new Map()): Promise<void> {
+  if (state.kind !== 'ready') return;
+  const changed = new Set(paths);
+  const tracks: Track[] = [];
+  for (const track of state.library.tracks) {
+    if (!changed.has(track.path)) {
+      tracks.push(track);
+      continue;
+    }
+    const read = await readTrack(root, renamed.get(track.path) ?? track.path);
+    tracks.push(track.history ? { ...read, history: track.history } : read);
+  }
+  forgetCovers();
+  state = { kind: 'ready', library: { ...state.library, artVersion: ++artVersion } };
+  await reshow(root, tracks, [...renamed.values()]);
+}
+
+/** Songs that are only part of their album keep their own picture apart from the others. */
+async function markCovers(paths: readonly string[]): Promise<void> {
+  if (state.kind !== 'ready') return;
+  const chosen = new Set(paths);
+  const { tracks } = state.library;
+  const albums = new Set(tracks.filter((t) => chosen.has(t.path)).map(albumKey));
+  const whole = tracks.filter((t) => albums.has(albumKey(t))).every((t) => chosen.has(t.path));
+  await setOwnCovers(whole ? [] : paths, whole ? paths : []);
+}
+
+async function editSongs({ paths, tags, other = {}, cover, name }: SongEdit): Promise<SaveResult> {
+  if (state.kind !== 'ready' || ejecting) return { kind: 'failed', message: 'The card is not connected.' };
+  if (backingUp) return { kind: 'failed', message: 'Wait for the backup to finish, or stop it first.' };
+  if (scanning) return { kind: 'failed', message: 'Wait for the duplicate check to finish.' };
+  const { library } = state;
+  const { root } = library;
+  const known = new Set(library.tracks.map((t) => t.path));
+  if (!paths.length || !paths.every((p) => known.has(p)) || (name !== undefined && paths.length !== 1)) {
+    return { kind: 'failed', message: 'Those songs are no longer on the card.' };
+  }
+  const folder = join(app.getPath('userData'), 'edited-songs', stampNow());
+  const written: HeaderChange[] = [];
+  let newPath: string | null = null;
+  let problem: string | null = null;
+  try {
+    const picture = cover ? prepareCover(Buffer.from(cover)) : cover;
+    const target = name === undefined ? null : renamedPath(paths[0]!, name);
+    // Every file is worked out before the first is written, so a bad one stops them all.
+    const planned: HeaderChange[] = [];
+    if (Object.keys(tags).length || Object.keys(other).length || picture !== undefined) {
+      for (const path of paths) {
+        const change = await planTags(root, path, tags, picture, other);
+        if (change) planned.push(change);
+      }
+    }
+    for (const change of planned) {
+      // The old description is kept on the computer as well as in memory.
+      const copy = join(folder, `${change.path}.original-tags`);
+      await mkdir(dirname(copy), { recursive: true });
+      await writeFile(copy, change.before);
+      await writeHeader(root, change.path, change.before, change.after);
+      written.push(change);
+    }
+    if (target && target !== paths[0]) {
+      await renameSong(root, paths[0]!, target, folder);
+      newPath = target;
+    }
+  } catch (error) {
+    problem = (error as Error).message;
+  }
+
+  if (written.length || newPath) {
+    const covered = cover !== undefined ? written.map((c) => c.path) : [];
+    const before = covered.filter(hasOwnCover);
+    if (covered.length) await markCovers(covered);
+    const renamed = new Map<string, string>(newPath ? [[paths[0]!, newPath]] : []);
+    if (newPath && hasOwnCover(paths[0]!)) await setOwnCovers([newPath], [paths[0]!]);
+    lastChange = {
+      root,
+      undo: async () => {
+        if (newPath) {
+          await renameSong(root, newPath, paths[0]!, join(folder, 'undo'));
+          if (hasOwnCover(newPath)) await setOwnCovers([paths[0]!], [newPath]);
+        }
+        for (const { path, before, after } of written) await writeHeader(root, path, after, before);
+        if (covered.length) await setOwnCovers(before, covered);
+        const current = newPath ? [newPath] : written.map((c) => c.path);
+        await reread(root, current, new Map(newPath ? [[newPath, paths[0]!]] : []));
+        return [];
+      },
+    };
+    await reread(root, paths, renamed);
+  }
+  const done = written.length > 0 || newPath !== null;
+  if (problem) return { kind: 'failed', message: problem, undoable: done };
+  return { kind: 'saved', backup: done ? folder : null };
+}
+
+/** One thing writes to the card at a time, as ratings and renames share the database. */
+function inTurn<T>(job: () => Promise<T>): Promise<T> {
+  const result = rating.then(job);
+  rating = result.then(() => {}, () => {});
   return result;
 }
 
@@ -187,6 +354,7 @@ async function ejectCard(): Promise<string | null> {
   if (backingUp) return 'Wait for the backup to finish, or stop it first.';
   ejecting = true;
   try {
+    await checked;
     await rating;
     await smart.stop();
     await eject(state.library.root);
@@ -248,17 +416,6 @@ function connected(): string {
 async function writeTheme(design: Design, picture: Uint8Array | null): Promise<SaveResult> {
   try {
     const root = connected();
-    const existing = await nameState(root, design.name);
-    const answer = await dialog.showMessageBox(window!, {
-      message: existing === 'replace'
-        ? `Replace the theme "${design.name}" on ${root}?`
-        : `Save the theme "${design.name}" to ${root}?`,
-      detail: 'Only the theme is written. Your music and your other themes are not changed.',
-      buttons: [existing === 'replace' ? 'Replace theme' : 'Save theme', 'Cancel'],
-      defaultId: 0,
-      cancelId: 1,
-    });
-    if (answer.response !== 0) return { kind: 'cancelled' };
     await saveTheme(root, design, picture && bitmap(picture));
     return { kind: 'saved', backup: null };
   } catch (error) {
@@ -267,7 +424,7 @@ async function writeTheme(design: Design, picture: Uint8Array | null): Promise<S
 }
 
 /** One at a time: ratings can be clicked faster than the card writes. */
-let rating = Promise.resolve();
+let rating: Promise<unknown> = Promise.resolve();
 /** Where the database as it was before this run's first rating is kept, for each card. */
 const databaseBackups = new Map<string, string>();
 
@@ -288,30 +445,20 @@ async function rate(paths: string[], value: number): Promise<SaveResult> {
     for (const track of library.tracks) if (rated.has(track.path) && track.history) track.history.rating = value;
     return { kind: 'saved', backup };
   };
-  const result = rating.then(write);
-  rating = result.then(() => {}, () => {});
-  return result;
+  return inTurn(write);
 }
 
 const SWITCHES = {
-  [RECORDING]: { ask: 'Have the player count plays and keep ratings?', name: 'Gather Runtime Data', done: { recording: true } },
-  [LOGGING]: { ask: 'Have the player log each play?', name: 'Logging', done: { logging: true } },
+  [RECORDING]: { recording: true },
+  [LOGGING]: { logging: true },
+  [AUTOUPDATE]: { autoUpdate: true },
 };
 
-/** Turns on one of the player's settings, after saying how. */
+/** Turns on one of the player's settings. */
 async function switchOn(setting: keyof typeof SWITCHES): Promise<SaveResult> {
-  const { ask, name, done } = SWITCHES[setting];
+  const done = SWITCHES[setting];
   try {
     const root = connected();
-    const answer = await dialog.showMessageBox(window!, {
-      message: ask,
-      detail: `This turns on "${name}" from the next time the player starts, `
-        + 'by adding a line to .rockbox/fixed.cfg on the card. It stays on until that line is removed.',
-      buttons: ['Turn on', 'Cancel'],
-      defaultId: 0,
-      cancelId: 1,
-    });
-    if (answer.response !== 0) return { kind: 'cancelled' };
     await turnOn(root, setting);
     if (state.kind === 'ready') publish({ kind: 'ready', library: { ...state.library, ...done } });
     return { kind: 'saved', backup: null };
@@ -400,9 +547,9 @@ async function turnOnSmart(): Promise<void> {
   const root = connected();
   const answer = await dialog.showMessageBox(window!, {
     message: 'Turn on smart playlists?',
-    detail: 'A sound model of about 205 MB is downloaded once from huggingface.co. It runs on this computer; '
+    detail: 'This needs a one-time download of about 205 MB. It runs on this computer, and '
       + 'your music is not sent anywhere.\n\nYour songs are then listened to in the background, which takes a '
-      + 'while the first time. What was heard is saved in one file in the .rockbox folder on the card.',
+      + 'while the first time.',
     buttons: ['Turn on', 'Cancel'],
     defaultId: 0,
     cancelId: 1,
@@ -438,7 +585,17 @@ function registerHandlers(): void {
   ipcMain.handle('history:rate', (_event, paths: string[], value: number) => rate(paths, value));
   ipcMain.handle('history:record', () => switchOn(RECORDING));
   ipcMain.handle('history:log', () => switchOn(LOGGING));
-  ipcMain.handle('history:plays', () => readPlays(connected(), join(app.getPath('userData'), 'listening', 'playback-log.txt')));
+  ipcMain.handle('history:plays', () => {
+    const root = connected();
+    return inTurn(() => readPlays(root));
+  });
+  ipcMain.handle('history:autoupdate', () => switchOn(AUTOUPDATE));
+  ipcMain.handle('card:marks', async () =>
+    readFile(cardFile(connected(), MARKS), 'utf8').then(JSON.parse).catch(() => ({})));
+  ipcMain.handle('card:save-marks', (_event, marks: Record<string, string>) => {
+    const root = connected();
+    writeCard(() => writeCardFile(root, MARKS, JSON.stringify(marks)));
+  });
   ipcMain.handle('theme:list', async () => {
     const root = connected();
     return { themes: await cardThemes(root), fonts: await cardFonts(root) };
@@ -455,7 +612,8 @@ function registerHandlers(): void {
     const space = await statfs(root).catch(() => null);
     return space && { free: space.bavail * space.bsize, total: space.blocks * space.bsize };
   });
-  ipcMain.handle('card:duplicates', () => {
+  ipcMain.handle('card:duplicates', async () => {
+    await checked;
     if (state.kind !== 'ready') throw new Error('The card is not connected.');
     const { root, tracks } = state.library;
     let reported = 0;
@@ -467,12 +625,22 @@ function registerHandlers(): void {
     }).finally(() => (scanning = false));
   });
   ipcMain.handle('card:remove-duplicates', (_event, choices: DuplicateChoice[]) => remove(choices));
-  ipcMain.handle('card:save', (_event, changes: PlaylistChange[], summary: string[]) => save(changes, summary));
+  ipcMain.handle('card:undo', () => inTurn(undo));
+  ipcMain.handle('card:tags', async (_event, paths: string[]) => {
+    const root = connected();
+    const known = new Set(state.kind === 'ready' ? state.library.tracks.map((t) => t.path) : []);
+    const tags: [string, string][][] = [];
+    for (const path of paths) tags.push(known.has(path) ? await readTags(root, path) : []);
+    return tags;
+  });
+  ipcMain.handle('card:edit', (_event, edit: SongEdit) => inTurn(() => editSongs(edit)));
+  ipcMain.handle('card:save', (_event, changes: PlaylistChange[]) => save(changes));
   ipcMain.on('card:unsaved', (_event, value: boolean) => (unsaved = value));
   ipcMain.handle('card:get', () => state);
   ipcMain.handle('card:rescan', async () => {
     const root = currentRoot();
-    if (root) await load(root);
+    // Asked for by hand, so every song is read again.
+    if (root) await load(root, true);
     else publish({ kind: 'none' });
   });
   ipcMain.handle('card:choose', async () => {
@@ -485,7 +653,7 @@ function registerHandlers(): void {
     if (!(await isCard(root))) {
       await dialog.showMessageBox(window!, {
         message: 'That folder does not look like a Rockbox card.',
-        detail: 'Pick the top level of the card, the folder that contains ".rockbox".',
+        detail: 'Choose the card itself, not a folder inside it.',
       });
       return;
     }

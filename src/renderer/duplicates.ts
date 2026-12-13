@@ -21,13 +21,16 @@ export interface DuplicatesHost {
 const container = () => document.getElementById('dupes')!;
 const megabytes = (bytes: number) => `${(bytes / 1e6).toFixed(1)} MB`;
 
-/** Decoding takes a second or two a song, so each answer is kept for as long as the file is unchanged. */
-async function soundOf(copy: DuplicateCopy, sampleRate: number, channels: number): Promise<string> {
-  const key = `sound:${copy.path}:${copy.size}:${copy.mtimeMs}`;
-  const known = localStorage.getItem(key);
-  if (known) return known;
-  const sound = await decodedHash(copy.path, sampleRate, channels);
-  localStorage.setItem(key, sound);
+type Marks = Record<string, string>;
+
+/**
+ * Decoding takes a second or two a song, so each answer is kept on the card for as long
+ * as the file is unchanged. `used` collects the ones this check needed.
+ */
+async function soundOf(copy: DuplicateCopy, sampleRate: number, channels: number, known: Marks, used: Marks): Promise<string> {
+  const key = `${copy.path}:${copy.size}:${copy.mtimeMs}`;
+  const sound = known[key] ?? await decodedHash(copy.path, sampleRate, channels);
+  used[key] = sound;
   return sound;
 }
 
@@ -99,13 +102,15 @@ export class Duplicates {
       const groups = [...found.groups];
       const sound = new Map<string, string>();
       const total = found.unsure.reduce((sum, u) => sum + u.sounds.length, 0);
+      const known = await window.card.soundMarks();
+      const used: Marks = {};
       let done = 0;
       let failed = 0;
       await inParallel(found.unsure.flatMap(({ sounds, sampleRate, channels }) => sounds.map((same) => async () => {
         if (run !== this.run) return;
         const first = same[0]!;
         try {
-          sound.set(first.path, await soundOf(first, sampleRate, channels));
+          sound.set(first.path, await soundOf(first, sampleRate, channels, known, used));
         } catch {
           // It still matches its exact twins, just nothing else.
           sound.set(first.path, first.path);
@@ -117,6 +122,7 @@ export class Duplicates {
         this.host.changed();
       })), 4);
       if (run !== this.run) return;
+      await window.card.saveSoundMarks(used);
       this.failed = failed;
       for (const { sounds } of found.unsure) {
         const bySound = new Map<string, DuplicateCopy[]>();
@@ -190,11 +196,11 @@ export class Duplicates {
     const bar = element('div', '', 'dupe-bar');
     const choices = this.choices();
     const files = choices.flatMap((c) => c.remove);
-    const button = element('button', `Remove ${files.length} extra ${files.length === 1 ? 'copy' : 'copies'}…`);
+    const button = element('button', `Remove ${files.length} extra ${files.length === 1 ? 'copy' : 'copies'}`);
     const blocked = this.host.blocked();
     button.disabled = !files.length || !!blocked;
     button.onclick = () => void this.host.remove(this.choices());
-    const note = blocked ?? `Frees ${megabytes(files.reduce((sum, f) => sum + f.size, 0))} on the card.`;
+    const note = blocked ?? `Frees ${megabytes(files.reduce((sum, f) => sum + f.size, 0))} on the card. You can undo this.`;
     bar.append(button, element('span', note));
 
     const sections = this.groups.map((group, index) => {

@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
@@ -58,25 +58,14 @@ test('totals songs and artists, and notices habits', () => {
   assert.deepEqual(found.biggest, { day: '2026-11-01', listened: 200_000 });
 });
 
-test('keeps what it has seen after the card drops it', async (t) => {
+test('reads the current log and the full ones set aside', async (t) => {
   const root = await mkdtemp(join(tmpdir(), 'rockbox-ui-log-'));
   t.after(() => rm(root, { recursive: true, force: true }));
   await mkdir(join(root, '.rockbox'));
-  const archive = join(root, 'computer', 'log.txt');
-  assert.deepEqual(await readPlays(root, archive), []);
-  await writeFile(join(root, '.rockbox', 'playback.log'), `${line('2026-10-01T08:00:00', 200_000, 'a.flac')}
-`);
-  // Asked twice at once, as when the card arrives with the page open.
-  const both = await Promise.all([readPlays(root, archive), readPlays(root, archive)]);
-  assert.deepEqual(both.map((p) => p.length), [1, 1]);
-  await rm(archive);
-  const old = join(root, '.rockbox', 'playback_0001.log');
-  await writeFile(old, `${line('2026-11-01T08:00:00', 200_000, 'a.flac')}\n`);
-  await writeFile(join(root, '.rockbox', 'playback.log'), `${line('2026-11-02T08:00:00', 200_000, 'a.flac')}\n`);
-  assert.equal((await readPlays(root, archive)).length, 2);
-  await rm(old);
-  assert.equal((await readPlays(root, archive)).length, 2);
-  assert.equal((await readFile(archive, 'utf8')).trim().split('\n').length, 2);
+  assert.deepEqual(await readPlays(root), []);
+  await writeFile(join(root, '.rockbox', 'playback.log'), `${line('2026-11-02T08:00:00', 200_000, 'b.flac')}\n`);
+  await writeFile(join(root, '.rockbox', 'playback_0001.log'), `${line('2026-11-01T08:00:00', 200_000, 'a.flac')}\n`);
+  assert.deepEqual((await readPlays(root)).map((p) => p.path), ['/<microSD0>/a.flac', '/<microSD0>/b.flac']);
 });
 
 test('finds favourites left alone, new artists and rising ones', () => {

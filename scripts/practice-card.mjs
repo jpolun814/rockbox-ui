@@ -2,7 +2,7 @@
 // silence in place of each song. The real card is only read. Delete the practice folder
 // to start over.
 import { spawn } from 'node:child_process';
-import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import { copyFile, cp, readdir } from 'node:fs/promises';
 import { createRequire } from 'node:module';
 import { homedir } from 'node:os';
@@ -17,8 +17,6 @@ const target = join(process.env.LOCALAPPDATA ?? homedir(), 'rockbox-ui-practice-
 
 /** Says that a practice card was finished. */
 const PRACTICE_MARKER = '.rockbox/rockbox-ui-practice';
-// Changing this rebuilds practice cards made by earlier versions.
-const MARKER_TEXT = 'Practice card made by rockbox-ui, version 6.\n';
 
 async function build() {
   const write = (path, data) => {
@@ -72,12 +70,12 @@ async function build() {
     const kept = (await readdir(join(real, '.rockbox'))).filter((n) => n === 'config.cfg' || /^database_(idx|\d+)\.tcd$/.test(n));
     for (const name of kept) await copyFile(join(real, '.rockbox', name), join(target, '.rockbox', name));
   }
-  write(PRACTICE_MARKER, MARKER_TEXT);
+  write(PRACTICE_MARKER, 'Practice card made by rockbox-ui.\n');
 }
 
 const marker = join(target, PRACTICE_MARKER);
-if (!existsSync(marker) || readFileSync(marker, 'utf8') !== MARKER_TEXT) {
-  // From an earlier version, or left over from an interrupted build.
+if (!existsSync(marker)) {
+  // Anything there is left over from an interrupted build.
   rmSync(target, { recursive: true, force: true });
   await build();
 }

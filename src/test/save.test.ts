@@ -114,7 +114,7 @@ test('refuses to overwrite another playlist or write outside the folder', async 
 
 test('albums and artists group by album artist', () => {
   const song = (path: string, artist: string, albumArtist: string, album: string): Track => ({
-    path, title: path, artist, albumArtist, album, trackNo: null, discNo: null, duration: null, readable: true, genres: [], year: null, composer: "", label: "", added: 0, size: 1, format: "FLAC", sampleRate: null, bitDepth: null, bitrate: null,
+    path, title: path, artist, albumArtist, album, trackNo: null, discNo: null, duration: null, readable: true, genres: [], year: null, composer: "", label: "", added: 0, modified: 0, size: 1, format: "FLAC", sampleRate: null, bitDepth: null, bitrate: null,
   });
   const library = [
     song('1', 'Band', 'Band', 'Indigo'),

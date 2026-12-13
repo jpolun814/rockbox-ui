@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
   <meta charset="utf-8">
-  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; img-src 'self' card:; media-src card:; connect-src card:">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; img-src 'self' card: blob:; media-src card:; connect-src card:">
   <title>Rockbox UI</title>
   <link rel="stylesheet" href="styles.css">
 </head>
@@ -28,7 +28,7 @@
     <button class="nav" data-page="years" data-icon="years">Years</button>
 
     <h2>Player</h2>
-    <button class="nav" data-page="listening" data-icon="listening">Listening</button>
+    <button class="nav" data-page="listening" data-icon="listening">Stats</button>
     <button class="nav" data-page="smart" data-icon="smart">Smart playlist</button>
     <button class="nav" data-page="duplicates" data-icon="duplicates">Duplicates</button>
     <button class="nav" data-page="backup" data-icon="backup">Backup</button>
@@ -54,6 +54,7 @@
           <button class="primary" id="play-all" data-icon="play">Play</button>
           <button id="shuffle-all" data-icon="shuffle">Shuffle</button>
           <button id="add-all">Add to playlist</button>
+          <button id="edit-album">Edit album</button>
           <button class="toggle" id="loose" aria-pressed="false">Not in any playlist</button>
           <button class="icon-button" id="playlist-more" data-icon="more" title="Rename, export or delete" aria-label="Playlist options"></button>
         </div>
@@ -78,6 +79,7 @@
 
     <div id="pending" hidden>
       <span id="pending-text" role="status"></span>
+      <button id="offer" hidden></button>
       <button id="undo" title="Ctrl+Z">Undo</button>
       <button id="discard">Discard changes</button>
       <button class="primary" id="save" title="Ctrl+S">Save</button>
@@ -144,7 +146,7 @@
     </div>
     <div id="listening" hidden>
       <div class="listen-tools">
-        <div class="tabs" role="tablist" aria-label="Listening">
+        <div class="tabs" role="tablist" aria-label="Stats">
           <button role="tab" data-view="overview" aria-selected="true">Overview</button>
           <button role="tab" data-view="songs" aria-selected="false">Songs</button>
           <button role="tab" data-view="artists" aria-selected="false">Artists</button>
@@ -355,13 +357,41 @@
   </dialog>
 
   <dialog id="info">
-    <form method="dialog">
+    <form id="info-form" novalidate>
       <div class="info-head">
         <img id="info-art" class="cover" alt="">
-        <h2 id="info-title"></h2>
+        <div>
+          <h2 id="info-title"></h2>
+          <div id="info-cover-buttons">
+            <button type="button" id="info-cover">Choose picture…</button>
+            <button type="button" class="quiet" id="info-cover-remove">Remove picture</button>
+            <input id="info-cover-file" type="file" accept="image/jpeg,image/png" hidden>
+          </div>
+        </div>
       </div>
+      <p id="info-note"></p>
+      <div id="info-fields">
+        <label class="wide" data-single>Title <input name="title" autocomplete="off"></label>
+        <label class="wide">Artist <input name="artist" autocomplete="off"></label>
+        <label class="wide">Album <input name="album" autocomplete="off"></label>
+        <label class="wide">Album artist <input name="albumArtist" autocomplete="off"></label>
+        <label data-single>Track <input name="trackNo" inputmode="numeric" autocomplete="off"></label>
+        <label>Disc <input name="discNo" inputmode="numeric" autocomplete="off"></label>
+        <label>Year <input name="year" inputmode="numeric" autocomplete="off"></label>
+        <label class="wide">Genre <input name="genre" autocomplete="off"></label>
+        <label class="wide">Composer <input name="composer" autocomplete="off"></label>
+      </div>
+      <details id="info-more">
+        <summary>More tags</summary>
+        <div id="info-other"></div>
+      </details>
+      <label id="info-name-row">File name <span><input id="info-name" autocomplete="off"><small id="info-extension"></small></span></label>
       <dl id="info-list"></dl>
-      <div class="info-foot"><button>Close</button></div>
+      <p id="info-problem" role="alert"></p>
+      <div class="info-foot">
+        <button type="button" id="info-close">Cancel</button>
+        <button class="primary" id="info-save">Save</button>
+      </div>
     </form>
   </dialog>
 

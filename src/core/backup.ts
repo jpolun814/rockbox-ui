@@ -10,6 +10,7 @@ import { createReadStream, createWriteStream } from 'node:fs';
 import { mkdir, open, readdir, realpath, rename, rm, stat, statfs, utimes, writeFile } from 'node:fs/promises';
 import { dirname, isAbsolute, join, relative, sep } from 'node:path';
 import { pipeline } from 'node:stream/promises';
+import { FOLDER, MARKS, SONGS } from './card-files.js';
 
 /** Where the copy of the card sits inside the backup folder. */
 export const COPY = 'Card';
@@ -66,6 +67,8 @@ export async function backupFolder(card: string, picked: string): Promise<string
 async function walk(root: string, under: string, found: { path: string; size: number; time: number }[]): Promise<void> {
   for (const entry of await readdir(join(root, under), { withFileTypes: true })) {
     if (SYSTEM.test(entry.name)) continue;
+    // Worked out from the songs, so there is nothing to keep, and they change often.
+    if (under === FOLDER && (entry.name === SONGS || entry.name === MARKS)) continue;
     const path = under ? `${under}/${entry.name}` : entry.name;
     if (entry.isDirectory()) await walk(root, path, found);
     else if (entry.isFile()) {

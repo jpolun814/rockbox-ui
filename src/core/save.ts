@@ -9,10 +9,10 @@ const TEMP = '.rockbox-ui-saving';
 const same = (a: string, b: string) => a.toLowerCase() === b.toLowerCase();
 
 /** Writes and flushes, so that pulling the card straight afterwards loses nothing. */
-async function writeFlushed(path: string, text: string): Promise<void> {
+export async function writeFlushed(path: string, data: string | Buffer): Promise<void> {
   const handle = await open(path, 'w');
   try {
-    await handle.writeFile(text, 'utf8');
+    await handle.writeFile(data, 'utf8');
     await handle.sync();
   } finally {
     await handle.close();
@@ -44,7 +44,7 @@ export async function savePlaylists(
       if (current !== change.base) {
         throw new Error(`"${change.file}" has changed on the card since it was opened.`);
       }
-      if (current.includes('�')) throw new Error(`"${change.file}" is not UTF-8 text.`);
+      if (current.includes('�')) throw new Error(`"${change.file}" cannot be edited here.`);
     }
     if (change.name === null) {
       plan.push({ from: change.file, to: null, text: '' });

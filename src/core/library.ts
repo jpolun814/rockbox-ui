@@ -4,7 +4,7 @@ import { extname, join, posix } from 'node:path';
 import { parseFile } from 'music-metadata';
 import { isAudio } from '../shared/formats.js';
 import type { Library, Playlist, Track } from '../shared/types.js';
-import { isOn, LOGGING, readHistory, RECORDING } from './history.js';
+import { AUTOUPDATE, isOn, LOGGING, readHistory, RECORDING } from './history.js';
 import { pathKey, resolveEntries } from './playlist.js';
 import { playlistFolder } from './rockbox.js';
 import { ejectCommand } from './eject.js';
@@ -12,7 +12,7 @@ import { ejectCommand } from './eject.js';
 const PLAYLIST = new Set(['.m3u', '.m3u8']);
 const SKIP_FOLDERS = new Set(['system volume information', '$recycle.bin']);
 
-async function findAudio(root: string, folder = ''): Promise<string[]> {
+export async function findAudio(root: string, folder = ''): Promise<string[]> {
   const found: string[] = [];
   for (const item of await readdir(join(root, folder), { withFileTypes: true })) {
     // Dot names cover .rockbox and the "._" files macOS leaves on cards.
@@ -36,6 +36,7 @@ export async function readTrack(root: string, path: string): Promise<Track> {
     // Creation time is when the file was copied to the card. Some systems do not report it.
     added: info ? info.birthtimeMs || info.mtimeMs : 0,
     size: info?.size ?? 0,
+    modified: info?.mtimeMs ?? 0,
     format: posix.extname(path).slice(1).toUpperCase(),
   };
   try {
@@ -100,15 +101,15 @@ export async function readPlaylists(
 
 export const knownPaths = (paths: readonly string[]) => new Map(paths.map((p) => [pathKey(p), p]));
 
-export async function readLibrary(
+/** Reads these songs, a few at a time: much faster than one by one without swamping the card. */
+export async function readTracks(
   root: string,
+  paths: readonly string[],
   onProgress: (done: number, total: number) => void = () => {},
-): Promise<Library> {
-  const paths = await findAudio(root);
+): Promise<Track[]> {
   const tracks = new Array<Track>(paths.length);
   let next = 0;
   let done = 0;
-  // A few files at a time: much faster than one by one without swamping the card.
   const worker = async () => {
     while (next < paths.length) {
       const index = next++;
@@ -117,16 +118,30 @@ export async function readLibrary(
     }
   };
   await Promise.all(Array.from({ length: 8 }, worker));
+  return tracks;
+}
+
+export async function readLibrary(
+  root: string,
+  onProgress: (done: number, total: number) => void = () => {},
+): Promise<Library> {
+  return assemble(root, await readTracks(root, await findAudio(root), onProgress));
+}
+
+/** The library for these songs, with everything that is quick to read taken from the card. */
+export async function assemble(root: string, songs: readonly Track[]): Promise<Library> {
+  const tracks = songs.map(({ history, ...track }): Track => track);
   const history = await readHistory(root);
   for (const track of tracks) {
     const remembered = history?.get(pathKey(track.path));
     if (remembered) track.history = remembered;
   }
   const folder = await playlistFolder(root);
-  const playlists = await readPlaylists(root, folder, knownPaths(paths));
+  const playlists = await readPlaylists(root, folder, knownPaths(tracks.map((t) => t.path)));
   return {
     root, tracks, playlists, playlistFolder: folder,
     canEject: ejectCommand(root) !== null,
     hasDatabase: history !== null, recording: await isOn(root, RECORDING), logging: await isOn(root, LOGGING),
+    autoUpdate: await isOn(root, AUTOUPDATE),
   };
 }

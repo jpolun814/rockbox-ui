@@ -1,13 +1,13 @@
 /**
  * Play counts and ratings, which Rockbox keeps in its database on the card rather than
- * in the songs. The only things written here are a song's rating, in that database, and
+ * in the songs. The only things written here are a song's rating and file name, in that database, and
  * the setting that makes Rockbox record these, in its "fixed" settings file.
  *
  * Layout, from Rockbox 4.0's apps/tagcache.c: database_idx.tcd is a 24 byte header
  * (magic, size, count, serial, commit, dirty) and then one entry per song of 23 numbers
  * and a flag. Number 4 is where the song's file name sits in database_4.tcd.
  */
-import { copyFile, mkdir, open, readFile, rename } from 'node:fs/promises';
+import { copyFile, mkdir, open, readFile, rename, rm } from 'node:fs/promises';
 import { join } from 'node:path';
 import type { History } from '../shared/types.js';
 import { pathKey } from './playlist.js';
@@ -31,6 +31,7 @@ const NAMES = 'database_4.tcd';
 /** Rockbox's names for the settings that keep play counts, and a log of each play. */
 export const RECORDING = 'gather runtime data';
 export const LOGGING = 'play log';
+export const AUTOUPDATE = 'tagcache_autoupdate';
 
 interface Database {
   data: Buffer;
@@ -135,6 +136,89 @@ export async function setRating(
   } finally {
     await handle.close();
   }
+}
+
+/** Throws when the card's database is in no state to have a name changed in it. */
+export async function checkDatabaseRename(root: string): Promise<void> {
+  if ((await load(root))?.dirty) throw new Error("The player's database is unfinished. Update it on the player first.");
+}
+
+/**
+ * Gives a song's entry in the database its new path, so that the player and the app
+ * still know its play count and rating. Nothing is done for a song the database lacks.
+ *
+ * database_4.tcd holds the names one after another, each as its length, the entry it
+ * belongs to and the text. Rockbox insists that each entry points exactly at its name,
+ * so every entry after a name that changed length is moved along with it.
+ */
+export async function renameInDatabase(root: string, from: string, to: string, backupFolder: string): Promise<void> {
+  const database = await load(root);
+  const at = database?.entries.get(pathKey(from));
+  if (!database || at === undefined) return;
+  const { data, little } = database;
+  const folder = join(root, '.rockbox');
+  const names = await readFile(join(folder, NAMES));
+  const seek = number(data, little, at + FILENAME * 4);
+  const write = (buffer: Buffer, value: number, offset: number) =>
+    little ? buffer.writeInt32LE(value, offset) : buffer.writeInt32BE(value, offset);
+
+  // Every name the header counts must be there and fit, or names would move unnoticed.
+  const unreadable = () => new Error("The player's database could not be read.");
+  if (names.length < 12) throw unreadable();
+  const starts = new Set<number>();
+  let offset = 12;
+  for (let left = number(names, little, 8); left > 0; left--) {
+    if (offset + 8 > names.length) throw unreadable();
+    const length = number(names, little, offset);
+    if (length <= 0 || offset + 8 + length > names.length) throw unreadable();
+    starts.add(offset);
+    offset += 8 + length;
+  }
+  if (!starts.has(seek)) throw unreadable();
+  const length = number(names, little, seek);
+  const old = names.toString('utf8', seek + 8, seek + 8 + length).split('\0')[0]!;
+  const text = Buffer.from(`${old.match(/^\/(<[^>]*>\/)?/)?.[0] ?? '/'}${to}\0`, 'utf8');
+  const head = Buffer.from(names.subarray(seek, seek + 8));
+  write(head, text.length, 0);
+  const renamed = Buffer.concat([names.subarray(0, seek), head, text, names.subarray(seek + 8 + length)]);
+  write(renamed, renamed.length - 12, 4);
+
+  const master = Buffer.from(data);
+  const moved = text.length - length;
+  for (let entry = HEADER; entry < master.length; entry += ENTRY) {
+    // A deleted entry holds a fingerprint of its old name here, not a position.
+    if (number(data, little, entry + FLAG * 4) & DELETED) continue;
+    const name = number(data, little, entry + FILENAME * 4);
+    if (name > seek && starts.has(name)) write(master, name + moved, entry + FILENAME * 4);
+  }
+
+  await mkdir(backupFolder, { recursive: true });
+  for (const file of [MASTER, NAMES]) await copyFile(join(folder, file), join(backupFolder, file));
+  const replace = async (file: string, contents: Buffer) => {
+    const temp = join(folder, `${file}.rockbox-ui-saving`);
+    const handle = await open(temp, 'w');
+    try {
+      await handle.writeFile(contents);
+      await handle.sync();
+    } finally {
+      await handle.close();
+    }
+    await rename(temp, join(folder, file));
+  };
+  // Marked unfinished while the two files disagree, so a pulled card is not misread.
+  const unfinished = Buffer.from(data);
+  write(unfinished, 1, 20);
+  try {
+    await replace(MASTER, unfinished);
+    await replace(NAMES, renamed);
+    await replace(MASTER, master);
+  } catch (error) {
+    await replace(NAMES, names);
+    await replace(MASTER, data);
+    throw error;
+  }
+  // The player's saved copy of the database in memory would still hold the old name.
+  await rm(join(folder, 'database_state.tcd'), { force: true });
 }
 
 const settingsFile = (root: string, name: string) =>

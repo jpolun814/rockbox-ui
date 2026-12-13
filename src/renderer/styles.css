@@ -268,6 +268,31 @@ dialog p { margin: 0 0 10px; white-space: pre-wrap; overflow-wrap: anywhere; }
 .info-head h2 { margin: 0; font-size: 16px; }
 #info-art { width: 88px; height: 88px; }
 #info-list { display: grid; grid-template-columns: auto 1fr; gap: 4px 14px; margin: 14px 0; user-select: text; }
+#info { max-height: 92vh; }
+#info-cover-buttons { display: flex; gap: 8px; margin-top: 8px; }
+#info-fields { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; margin-top: 14px; }
+#info-fields label, #info-name-row { display: flex; flex-direction: column; gap: 2px; color: var(--muted); }
+#info-fields input, #info-name { width: 100%; color: var(--text); }
+#info-fields .wide { grid-column: 1 / -1; }
+#info-name-row { margin-top: 8px; }
+#info-more { margin-top: 10px; }
+#info-more summary { cursor: default; color: var(--muted); }
+#info-other { display: flex; flex-direction: column; gap: 8px; margin-top: 8px; }
+#info-other label { display: flex; flex-direction: column; gap: 2px; color: var(--muted); }
+#info-other input, #info-other textarea { width: 100%; color: var(--text); }
+#info-other textarea { min-height: 80px; font: inherit; background: var(--bg); border: 1px solid var(--line); border-radius: 6px; resize: vertical; }
+#info-other > button { align-self: flex-start; }
+.tag { display: flex; align-items: flex-end; gap: 8px; }
+.tag label { flex: 1; min-width: 0; }
+.new-tag { display: grid; grid-template-columns: 1fr 2fr auto; gap: 8px; }
+#info-name-row span { display: flex; align-items: center; gap: 6px; }
+#info-note { margin: 12px 0 0; color: var(--muted); }
+#info-note:empty, #info-problem:empty { display: none; }
+#info-problem { color: var(--warn); }
+#info [hidden] { display: none; }
+/* The buttons stay in reach while the fields scroll. */
+#info .info-foot { position: sticky; bottom: -1em; margin: 0 -1em -1em; padding: 10px 1em; border-top: 1px solid var(--line); background: var(--bg); }
+#info-problem { margin: 0 0 8px; }
 #info-list dt { color: var(--muted); }
 #info-list dd { margin: 0; overflow-wrap: anywhere; }
 

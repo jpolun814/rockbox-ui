@@ -4,11 +4,11 @@ Electron and TypeScript. Needs Node.js 26. Electron was chosen to run on Windows
 
 ## Ground rules
 
-- The card is the library. The app reads it directly and keeps no second copy to sync.
+- The card is the library. What the app remembers about a card is kept on it, in `.rockbox/rockbox-ui` (`src/core/card-files.ts`), and can always be rebuilt or lost without harming music. Keep as little as possible on the computer.
 - Music stored on the computer is never deleted, renamed, moved or overwritten.
-- Nothing on the card changes without the user's say-so.
+- Nothing on the card changes without the user's say-so. Pressing a button that says what it does is enough; make the action undoable rather than adding "are you sure" pop-ups. Removing song files is the exception, and asks once.
 - Playlists are backed up to the computer before they are rewritten.
-- A song is removed from the card only after confirmation, and only once the playlists that use it can be pointed at the kept copy.
+- A song is removed from the card only once a copy is on the computer, so it can be put back, and the playlists that use it can be pointed at the kept copy.
 - A duplicate means the same audio, even if tags or artwork differ.
 - Tests and development use a pretend card, never a real one.
 
@@ -27,9 +27,13 @@ Themes are written only to `.rockbox/themes` and `.rockbox/wps`, and never over 
 
 ## Play counts and ratings
 
-`src/core/history.ts` reads Rockbox's database (`database_idx.tcd` and `database_4.tcd`; layout from `apps/tagcache.c` in Rockbox 4.0). It writes only two numbers in a song's entry, the rating and the "changed" flag, in place, as Rockbox does itself. Rockbox's own "Import Modifications" is no use for this: it skips songs that already have recorded plays.
+`src/core/history.ts` reads Rockbox's database (`database_idx.tcd` and `database_4.tcd`; layout from `apps/tagcache.c` in Rockbox 4.0). A rating writes two numbers in a song's entry, the rating and the "changed" flag, in place, as Rockbox does itself. A rename rewrites the name in `database_4.tcd` and moves the positions that follow it, because Rockbox checks that each entry points exactly at its name when it loads the database into memory. Rockbox's own "Import Modifications" is no use for this: it skips songs that already have recorded plays.
 
 `.rockbox/playback.log` has a line per play: `time:elapsed:length:path`, with times in the player's local time written as if UTC. A song stopped and resumed is logged twice, so time listened can be a little high.
+
+## Changing songs
+
+`src/core/flac.ts` rewrites only the blocks before a FLAC file's audio, in place when they fit. `src/core/rename.ts` renames a file and everything that refers to it by name. A tag change alters the file's time, so Rockbox's Update Now adds the song again and carries its statistics over by file name and length. The player shows embedded covers only when they are baseline JPEG (`apps/playback.c`).
 
 ## Running
 

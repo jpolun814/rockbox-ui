@@ -7,7 +7,7 @@ import {
   removeAt, removeRepeats, repeatPositions, toChange, type Draft,
 } from '../shared/edit.js';
 import { candidates, repairs, replaceAt } from '../shared/repair.js';
-import type { CardApi, CardState, Library, Track, UpdateState } from '../shared/types.js';
+import type { CardApi, CardState, Library, SongEdit, Track, UpdateState } from '../shared/types.js';
 import { askName, choose } from './ask.js';
 import { Backup } from './backup.js';
 import { COLUMNS, stars, title as titleColumn, type Column } from './columns.js';
@@ -17,7 +17,7 @@ import { drawIcons, icon } from './icons.js';
 import { Listening } from './listening.js';
 import { showInfo } from './info.js';
 import { showMenu, showMenuUnder, type MenuItem } from './menu.js';
-import { Player, showArt } from './player.js';
+import { Player, setArtVersion, showArt } from './player.js';
 import { Smart } from './smart.js';
 import { Suggestions } from './suggestions.js';
 import { prefs, remember } from './prefs.js';
@@ -49,7 +49,7 @@ type Page =
 const SECTIONS: Record<Section, string> = {
   songs: 'Songs', recent: 'Recently added', albums: 'Albums', artists: 'Artists',
   genres: 'Genres', years: 'Years', duplicates: 'Duplicates', themes: 'Themes',
-  listening: 'Listening', backup: 'Backup', smart: 'Smart playlist',
+  listening: 'Stats', backup: 'Backup', smart: 'Smart playlist',
 };
 const GRIDS: Partial<Record<Section, GroupKind>> = { albums: 'album', artists: 'artist', genres: 'genre', years: 'year' };
 const SONGS = 'application/x-rockbox-songs';
@@ -84,7 +84,16 @@ let history: ReadonlyMap<string, Draft>[] = [];
 let draftRoot = '';
 let newCount = 0;
 let notice = '';
+/** A button beside the notice, such as to add the repeats that were skipped. */
+let offer: { label: string; run: () => void } | null = null;
+/** While the last removal or edit can be undone, what to say once it has been. */
+let cardUndo: string | null = null;
+/** How many playlist steps there were then: any made since are undone first. */
+let cardStep = 0;
+/** The page the last edit was made from, to return to if undoing it empties this one. */
+let editedFrom: Page | null = null;
 let saving = false;
+let removing = false;
 /** The notice about play counts has been closed. */
 let quietHistory = false;
 /** Recording was turned on just now, and the player has yet to restart. */
@@ -129,17 +138,90 @@ function edit(draft: Draft): void {
   drafts = next;
   selected = new Set();
   notice = '';
+  offer = null;
+  cardUndo = null;
   render();
 }
 
 function undo(): void {
+  if (cardUndo !== null && history.length <= cardStep) return void undoOnCard();
   const previous = history.pop();
   if (!previous) return;
   drafts = previous;
   selected = new Set();
   notice = '';
+  offer = null;
   render();
 }
+
+async function undoOnCard(): Promise<void> {
+  const done = cardUndo;
+  if (done === null || !library) return;
+  cardUndo = null;
+  tell('Undoing…');
+  player.stop();
+  const result = await window.card.undo();
+  if (result.kind === 'failed') {
+    cardUndo = done;
+    return tell(`Not undone: ${result.message}`);
+  }
+  refreshAfterCard();
+  tell(result.changed.length ? `${done} Left as they are, having changed since: ${result.changed.join(', ')}.` : done);
+  if (page.name === 'group' && !songsOf(page.kind, page.key).length) {
+    page = editedFrom?.name === 'group' && songsOf(editedFrom.kind, editedFrom.key).length
+      ? editedFrom : { name: `${page.kind}s` as Section };
+  }
+  render();
+  if (onDuplicates()) void duplicates.check(() => window.card.findDuplicates());
+}
+
+/** Drops what was worked out from the songs as they were. */
+function refreshAfterCard(): void {
+  duplicates.forget();
+  listening.forget();
+  // With nothing unsaved, old steps would only bring back names the card no longer has.
+  if (!changes().length) forgetEdits();
+}
+
+async function saveEdit(edit: SongEdit): Promise<string | null> {
+  if (!library) return 'The card is not connected.';
+  if (edit.name !== undefined && changes().length) return 'Save or discard your playlist changes before renaming.';
+  // Let go of a file that is about to be written.
+  if (edit.name !== undefined || (player.current && edit.paths.includes(player.current.path))) player.stop();
+  // Where the first song is in the list, which stays put even when it is renamed.
+  const at = library.tracks.findIndex((t) => t.path === edit.paths[0]);
+  editedFrom = page;
+  const result = await window.card.editSongs(edit);
+  refreshAfterCard();
+  const done = result.kind === 'saved' ? result.backup !== null : !!result.undoable;
+  if (done) {
+    cardUndo = `Changes to ${songs(edit.paths.length)} undone.`;
+    cardStep = history.length;
+  }
+  if (result.kind === 'failed') {
+    // Some may have been changed before the failure, and can still be put back.
+    tell(`Not all saved: ${result.message}`);
+    return result.message;
+  }
+  const retagged = Object.keys({ ...edit.tags, ...edit.other }).length > 0 && library?.hasDatabase;
+  notice = !retagged ? 'Saved.'
+    : library?.autoUpdate ? "Saved. The player's database picks up new tags when it next starts."
+    : "Saved. To see new tags in the player's database, choose Update Now there.";
+  offer = null;
+  const current = page;
+  const moved = library?.tracks[at];
+  // An album or artist that was renamed is followed to its new name.
+  if (current.name === 'group' && moved && !songsOf(current.kind, current.key).length) {
+    const label = current.kind === 'album' ? moved.album : current.kind === 'artist' ? moved.albumArtist : '';
+    const key = current.kind === 'album' ? albumKey(moved) : label;
+    page = label ? { name: 'group', kind: current.kind, key, label } : { name: `${current.kind}s` as Section };
+  }
+  render();
+  return null;
+}
+
+const openInfo = (list: readonly Track[]): void =>
+  showInfo(list, saveEdit, (paths) => window.card.readTags(paths));
 
 function forgetEdits(): void {
   drafts = new Map();
@@ -207,10 +289,21 @@ const duplicates = new Duplicates({
   remove: async (choices) => {
     // Let go of any file that is about to be deleted.
     player.stop();
+    // A second press while the first is at work does nothing.
+    if (removing) return;
+    removing = true;
+    const before = library?.tracks.length ?? 0;
     const result = await window.card.removeDuplicates(choices);
+    removing = false;
     if (result.kind === 'cancelled') return;
+    history = [];
+    offer = null;
+    // Counted from what is left, so that a removal that stopped halfway can be undone too.
+    const removed = library ? before - library.tracks.length : 0;
+    cardUndo = removed ? `Put back ${several(removed, 'song')}.` : null;
+    cardStep = 0;
     notice = result.kind === 'failed' ? `Not removed: ${result.message}`
-      : result.backup ? `Removed. Playlist backup: ${result.backup}` : 'Removed.';
+      : `Removed ${number.format(removed)} extra ${removed === 1 ? 'copy' : 'copies'}.`;
     duplicates.forget();
     render();
     void duplicates.check(() => window.card.findDuplicates());
@@ -405,7 +498,6 @@ async function rate(list: readonly Track[], rating: number): Promise<void> {
   if (!known.length) return;
   const result = await window.card.rate(known.map((t) => t.path), rating);
   if (result.kind === 'failed') return tell(`Not rated: ${result.message}`);
-  if (result.kind !== 'saved') return;
   for (const track of known) track.history!.rating = rating;
   // Only the stars change, so the list stays where it is, in the order it is.
   const rated = new Set(known.map((t) => t.path));
@@ -428,13 +520,14 @@ const ratingMenu = (list: readonly Track[]): MenuItem[] => [
 /** Says why there are no play counts, or none being added, and what to do about it. */
 function renderHistoryNote(): void {
   const text = !library || quietHistory ? ''
-    : !library.hasDatabase ? 'For play counts and ratings, the player needs its database. On the player, choose Settings, General Settings, Database, Initialize Now.'
-    : restartNeeded ? 'Restart the player to start counting plays.'
+    : !library.hasDatabase ? 'For play counts and ratings, turn on the database on your player: Settings, General Settings, Database, Initialize Now. With Auto Update on as well, it picks up changes made here.'
     : !library.recording ? 'The player is not counting plays. On the player, choose Settings, General Settings, Database, and turn on Gather Runtime Data.'
+    : !library.autoUpdate ? "With Auto Update off, the player's database does not pick up changes made here."
+    : restartNeeded ? 'Restart the player to apply the change.'
     : '';
   byId('history-note').hidden = !text || ownPage() || !!gridKind();
   byId('history-text').textContent = text;
-  byId('history-on').hidden = !library?.hasDatabase || !!library.recording;
+  byId('history-on').hidden = !library?.hasDatabase || (library.recording && library.autoUpdate);
 }
 
 /** What to say, and offer, when a list has nothing in it. */
@@ -486,7 +579,8 @@ function albumTile(group: Group, detail: string): HTMLButtonElement {
   button.addEventListener('click', () => open({ name: 'group', kind: 'album', key: group.key, label: group.name }));
   button.addEventListener('contextmenu', (event) => {
     event.preventDefault();
-    showMenu(listMenu(songsOf('album', group.key)), event.clientX, event.clientY);
+    const list = songsOf('album', group.key);
+    showMenu([...listMenu(list), 'line', { label: 'Edit album…', run: () => openInfo(list) }], event.clientX, event.clientY);
   });
   return button;
 }
@@ -661,6 +755,7 @@ function renderHeader(): void {
   // The filter stays in reach even when it leaves nothing to list.
   byId('actions').hidden = !list.length && !playlist && !(looseOnly && page.name === 'songs');
   byId('add-all').hidden = page.name !== 'group';
+  byId('edit-album').hidden = !(page.name === 'group' && page.kind === 'album');
   byId('playlist-more').hidden = !playlist;
 
   if (!library) return say();
@@ -680,7 +775,7 @@ function renderHeader(): void {
       list.length > 0 && totalTime(list),
       repeats > 0 && `${repeats} repeated`,
       missing > 0 && `${missing} missing`,
-      !writable(playlist) && 'cannot be edited because it is not UTF-8 text',
+      !writable(playlist) && 'cannot be edited here',
     );
   }
   if (page.name === 'group' && page.kind === 'album' && list.length) {
@@ -744,14 +839,17 @@ function renderPending(): void {
   byId('pending').hidden = !unsaved && !notice;
   byId('pending-text').textContent = !unsaved ? notice
     : `${notice ? `${notice} ` : ''}Not saved yet: ${pending.map(describe).join('; ')}.`;
-  byId('undo').hidden = !history.length;
+  byId('undo').hidden = !history.length && cardUndo === null;
+  byId('offer').hidden = !offer;
+  byId('offer').textContent = offer?.label ?? '';
   byId('discard').hidden = !unsaved;
   byId('save').hidden = !unsaved;
   byId<HTMLButtonElement>('save').disabled = !library || saving;
 }
 
-function tell(message: string): void {
+function tell(message: string, action: typeof offer = null): void {
   notice = message;
+  offer = action;
   renderPending();
 }
 
@@ -897,7 +995,7 @@ function rowMenu(index: number): MenuItem[] {
     for (const name of new Set([track.artist, track.albumArtist])) {
       if (name) items.push({ label: `Go to ${name}`, run: () => open({ name: 'group', kind: 'artist', key: name, label: name }) });
     }
-    items.push({ label: 'Song info', run: () => showInfo(track) });
+    items.push({ label: chosen.length > 1 ? `Edit ${songs(chosen.length)}…` : 'Song info', run: () => openInfo(chosen.length > 1 ? chosen : [track]) });
     const rateable = chosen.filter((t) => t.history);
     if (rateable.length) {
       const at = rowsElement.children[index]!.getBoundingClientRect();
@@ -926,7 +1024,7 @@ const playlistMenu = (draft: Draft): MenuItem[] => [
   { label: 'Rename…', run: writable(draft) ? () => void rename(draft) : null },
   { label: 'Export…', run: () => void exportPlaylist(draft) },
   'line',
-  { label: 'Delete playlist…', run: () => void remove(draft) },
+  { label: 'Delete playlist', run: () => remove(draft) },
 ];
 
 const columnMenu = (): MenuItem[] => [
@@ -975,18 +1073,22 @@ async function addToPlaylist(id: string, paths: string[]): Promise<void> {
   // A song picked twice in the same go is a repeat too.
   const unique = [...new Set(paths)];
   const held = alreadyIn(draft.entries, unique);
-  let adding = paths;
-  if (held.length || unique.length < paths.length) {
-    const one = held.length === 1 ? tracks.get(held[0]!)?.title : undefined;
-    const text = one ? `"${one}" is already in "${draft.name}".`
-      : held.length ? `${songs(held.length)} you picked ${held.length === 1 ? 'is' : 'are'} already in "${draft.name}".`
-      : 'You picked the same song more than once.';
-    const choice = await choose(text, ['Skip repeats', 'Add anyway', 'Cancel']);
-    if (choice !== 0 && choice !== 1) return;
-    if (choice === 0) adding = unique.filter((p) => !held.includes(p));
-  }
-  if (!adding.length) return tell('Nothing new to add.');
-  edit({ ...draft, entries: addSongs(draft.entries, adding, linePrefix(library.playlists)) });
+  const adding = unique.filter((p) => !held.includes(p));
+  if (adding.length) edit({ ...draft, entries: addSongs(draft.entries, adding, linePrefix(library.playlists)) });
+  const skipped = paths.length - adding.length;
+  if (!skipped) return;
+  const one = held.length === 1 && skipped === 1 ? tracks.get(held[0]!)?.title : undefined;
+  tell(one ? `"${one}" is already in "${draft.name}".` : `Skipped ${several(skipped, 'repeat')} in "${draft.name}".`, {
+    label: 'Add anyway',
+    run: () => {
+      const now = playlists().find((d) => d.id === id);
+      if (!now || !library) return;
+      // What was skipped: everything picked, less one of each song just added.
+      const rest = [...paths];
+      for (const path of adding) rest.splice(rest.indexOf(path), 1);
+      edit({ ...now, entries: addSongs(now.entries, rest, linePrefix(library.playlists)) });
+    },
+  });
 }
 
 function removeSelected(): void {
@@ -1002,10 +1104,7 @@ async function rename(draft: Draft): Promise<void> {
   if (name !== null && name !== draft.name) edit({ ...draft, name });
 }
 
-async function remove(draft: Draft): Promise<void> {
-  const text = `Delete the playlist "${draft.name}"?\nThe songs stay on the card.`;
-  if ((await choose(text, ['Delete playlist', 'Cancel'])) === 0) edit({ ...draft, deleted: true });
-}
+const remove = (draft: Draft): void => edit({ ...draft, deleted: true });
 
 async function exportPlaylist(draft: Draft): Promise<void> {
   try {
@@ -1044,8 +1143,8 @@ function replace(draft: Draft, paths: ReadonlyMap<number, string>): void {
   if (library) edit({ ...draft, entries: replaceAt(draft.entries, paths, linePrefix(library.playlists)) });
 }
 
-/** Points missing lines at the songs they evidently meant, after showing which. */
-async function fixMissing(): Promise<void> {
+/** Points missing lines at the songs they evidently meant. */
+function fixMissing(): void {
   const draft = openPlaylist();
   if (!draft || !library || !writable(draft)) return;
   const found = repairs(draft.entries, library.tracks);
@@ -1054,11 +1153,8 @@ async function fixMissing(): Promise<void> {
     ? `${songs(rest)} could not be matched. Right-click one to choose a replacement, if there is a likely one.`
     : '';
   if (!found.size) return tell(unmatched);
-  const listed = [...found].slice(0, 8).map(([i, match]) => `${draft.entries[i]!.raw}\n    becomes ${match.path}`);
-  if (found.size > listed.length) listed.push(`and ${found.size - listed.length} more`);
-  const text = [`Replace ${found.size} missing ${found.size === 1 ? 'song' : 'songs'}?`, ...listed, unmatched];
-  if ((await choose(text.filter(Boolean).join('\n'), ['Replace', 'Cancel'])) !== 0) return;
   replace(draft, new Map([...found].map(([i, match]) => [i, match.path])));
+  tell(`Replaced ${found.size} missing ${found.size === 1 ? 'song' : 'songs'}. ${unmatched}`.trim());
 }
 
 async function save(): Promise<void> {
@@ -1067,15 +1163,17 @@ async function save(): Promise<void> {
   saving = true;
   renderPending();
   const openName = openPlaylist()?.name;
-  const result = await window.card.save(pending.map(toChange), pending.map(describe));
+  const result = await window.card.save(pending.map(toChange));
   saving = false;
   if (result.kind === 'saved') {
     forgetEdits();
-    notice = result.backup ? `Saved. Backup: ${result.backup}` : 'Saved.';
+    notice = 'Saved.';
+    offer = null;
+    cardUndo = null;
     // A renamed or new playlist now has a new file name.
     const saved = openName === undefined ? undefined : playlists().find((d) => d.name === openName);
     if (saved) page = { name: 'playlist', id: saved.id };
-  } else if (result.kind === 'failed') {
+  } else {
     notice = `Not saved: ${result.message}`;
   }
   render();
@@ -1123,6 +1221,8 @@ function showState(state: CardState): void {
     if (draftRoot !== state.library.root) {
       forgetEdits();
       notice = '';
+      offer = null;
+      cardUndo = null;
       trail = [];
 if (page.name === 'group' || page.name === 'playlist') page = { name: 'songs' };
       quietHistory = restartNeeded = false;
@@ -1130,6 +1230,7 @@ if (page.name === 'group' || page.name === 'playlist') page = { name: 'songs' };
     }
     if (library?.root !== state.library.root) duplicates.forget();
     library = state.library;
+    setArtVersion(library.artVersion ?? 0);
     tracks = new Map(library.tracks.map((t) => [t.path, t]));
   } else {
     library = null;
@@ -1160,7 +1261,8 @@ const listed = () => shown.flatMap((r) => (r.track ? [r.track] : []));
 for (const button of document.querySelectorAll<HTMLButtonElement>('.nav[data-page]')) {
   button.addEventListener('click', () => {
     const name = button.dataset.page as Section;
-    if (name === 'duplicates') notice = '';
+    // An old message would sit over the list, but not one that still offers Undo.
+    if (name === 'duplicates' && cardUndo === null) notice = '';
     if (name === 'backup') backup.forget();
     open({ name });
     if (name === 'duplicates') void duplicates.check(() => window.card.findDuplicates());
@@ -1171,6 +1273,9 @@ on('back', back);
 on('play-all', () => player.play(listed(), 0));
 on('shuffle-all', () => player.playShuffled(listed()));
 on('add-all', (button) => showMenuUnder(addItems(listed()), button));
+on('edit-album', () => {
+  if (page.name === 'group') openInfo(songsOf(page.kind, page.key));
+});
 on('playlist-more', (button) => {
   const draft = openPlaylist();
   if (draft) showMenuUnder(playlistMenu(draft), button);
@@ -1178,7 +1283,7 @@ on('playlist-more', (button) => {
 on('add-selected', (button) => showMenuUnder(addItems(selectedTracks()), button));
 on('queue-selected', () => player.addToQueue(selectedTracks()));
 on('remove', removeSelected);
-on('fix-missing', () => void fixMissing());
+on('fix-missing', fixMissing);
 on('new-playlist', () => void newPlaylist());
 on('import-playlist', () => void importPlaylist());
 on('eject', () => void ejectCard());
@@ -1213,18 +1318,21 @@ on('history-close', () => {
   renderHistoryNote();
 });
 on('history-on', async () => {
-  const result = await window.card.turnOnRecording();
+  const result = await (library?.recording ? window.card.turnOnAutoUpdate() : window.card.turnOnRecording());
   if (result.kind === 'failed') return tell(`Not turned on: ${result.message}`);
-  if (result.kind !== 'saved') return;
   restartNeeded = true;
   renderHistoryNote();
 });
-on('discard', async () => {
-  if ((await choose('Discard all unsaved playlist changes?', ['Discard changes', 'Cancel'])) !== 0) return;
-  forgetEdits();
-  notice = '';
+on('discard', () => {
+  // Kept in the history, so that Undo brings the changes back.
+  history.push(drafts);
+  drafts = new Map();
+  selected = new Set();
+  notice = 'Changes discarded.';
+  offer = null;
   render();
 });
+on('offer', () => offer?.run());
 on('save', () => void save());
 
 function showUpdate(update: UpdateState): void {
@@ -1269,7 +1377,7 @@ function menuAt(index: number, x: number, y: number): void {
   showMenu(rowMenu(index), x, y);
 }
 
-// Click selects one line, Ctrl (or Cmd) adds or removes one, Shift selects a run.
+// Click selects one line, or lets go of the only one selected. Ctrl (or Cmd) adds or removes one, Shift selects a run.
 rowsElement.addEventListener('click', (event) => {
   const index = rowIndex(event);
   if (index === null) return;
@@ -1296,7 +1404,9 @@ rowsElement.addEventListener('click', (event) => {
     if (event.ctrlKey || event.metaKey) {
       if (!selected.delete(key)) selected.add(key);
     } else {
-      selected = new Set([key]);
+      // Not on the second click of a double-click, which plays the line and leaves it selected.
+      const again = event.detail < 2 && selected.size === 1 && selected.has(key);
+      selected = new Set(again ? [] : [key]);
     }
     anchor = index;
   }
@@ -1367,8 +1477,7 @@ document.addEventListener('keydown', (event) => {
   } else if (command && key === 'z') {
     undo();
   } else if (command && key === 'i') {
-    const track = selectedTracks()[0];
-    if (track) showInfo(track);
+    openInfo(selectedTracks());
   } else if (command && key === 'a') {
     event.preventDefault();
     selected = new Set(shown.map((r) => r.key));

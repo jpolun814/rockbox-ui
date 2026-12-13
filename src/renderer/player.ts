@@ -8,7 +8,10 @@ const byId = <T extends HTMLElement>(id: string) => document.getElementById(id) 
 const cardUrl = (kind: 'audio' | 'art', path: string) =>
   `card://${kind}/${path.split('/').map(encodeURIComponent).join('/')}`;
 export const audioUrl = (path: string) => cardUrl('audio', path);
-export const artUrl = (path: string) => cardUrl('art', path);
+let artVersion = 0;
+/** After a cover changes, pictures are asked for under new addresses. */
+export const setArtVersion = (version: number) => (artVersion = version);
+export const artUrl = (path: string) => `${cardUrl('art', path)}?v=${artVersion}`;
 
 const DEFAULT_COVER = 'default-cover.svg';
 
@@ -21,7 +24,7 @@ export function showArt(image: HTMLImageElement, paths: string | readonly string
       image.onerror = null;
       image.src = DEFAULT_COVER;
     } else {
-      image.src = artUrl(path) + (large ? '?large' : '');
+      image.src = artUrl(path) + (large ? '&large' : '');
     }
   };
   image.classList.remove('shown');

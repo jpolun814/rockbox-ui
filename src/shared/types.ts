@@ -45,6 +45,8 @@ export interface Track {
   /** When the file arrived on the card, in milliseconds. */
   added: number;
   size: number;
+  /** When the file was last written, in milliseconds. */
+  modified: number;
   /** "FLAC", "MP3" and so on. */
   format: string;
   sampleRate: number | null;
@@ -97,7 +99,29 @@ export interface PlaylistChange {
 
 export type SaveResult =
   | { kind: 'saved'; backup: string | null }
-  | { kind: 'cancelled' }
+  /** `undoable` when part of the work was done before it failed. */
+  | { kind: 'failed'; message: string; undoable?: boolean };
+
+export type TagName =
+  | 'title' | 'artist' | 'album' | 'albumArtist' | 'genre' | 'year' | 'trackNo' | 'discNo' | 'composer';
+
+/** The fields to change; an empty one is removed, and those left out stay as they are. */
+export type TagChange = Partial<Record<TagName, string>>;
+
+export interface SongEdit {
+  paths: string[];
+  tags: TagChange;
+  /** A new cover picture (JPEG or PNG), null to remove it, or left out to keep it. */
+  cover?: Uint8Array | null;
+  /** Other tags by name, each replaced by these values; none removes it. */
+  other?: Record<string, string[]>;
+  /** A new file name without its extension, for a single song. */
+  name?: string;
+}
+
+export type UndoResult =
+  /** `changed` names playlists left as they are, having been changed since. */
+  | { kind: 'restored'; changed: string[] }
   | { kind: 'failed'; message: string };
 
 /** A song file as it was when the card was checked for duplicates. */
@@ -137,6 +161,10 @@ export interface Library {
   recording: boolean;
   /** True when the player is set to keep a log of each play. */
   logging: boolean;
+  /** True when the player brings its database up to date as it starts. */
+  autoUpdate: boolean;
+  /** Goes up when a cover changes, so that pictures are loaded again. */
+  artVersion?: number;
 }
 
 export type CardState =
@@ -204,12 +232,19 @@ export interface CardApi {
   onState(listener: (state: CardState) => void): void;
   chooseFolder(): Promise<void>;
   rescan(): Promise<void>;
-  save(changes: PlaylistChange[], summary: string[]): Promise<SaveResult>;
+  save(changes: PlaylistChange[]): Promise<SaveResult>;
   /** Tells the app whether closing the window would lose edits. */
   setUnsaved(unsaved: boolean): void;
   findDuplicates(): Promise<DuplicateScan>;
   onDuplicateProgress(listener: (done: number, total: number) => void): void;
-  removeDuplicates(choices: DuplicateChoice[]): Promise<SaveResult>;
+  /** Asks first. */
+  removeDuplicates(choices: DuplicateChoice[]): Promise<SaveResult | { kind: 'cancelled' }>;
+  /** Every tag in each FLAC file, as name and value. */
+  readTags(paths: string[]): Promise<[string, string][][]>;
+  /** Changes tags, cover or file name. */
+  editSongs(edit: SongEdit): Promise<SaveResult>;
+  /** Undoes the last removal or edit. */
+  undo(): Promise<UndoResult>;
   /** Free and total bytes on the card's drive. */
   getSpace(): Promise<{ free: number; total: number } | null>;
   /** Resolves with why it could not be ejected, or null once it has been. */
@@ -224,7 +259,12 @@ export interface CardApi {
   turnOnRecording(): Promise<SaveResult>;
   /** Has the player log each play from its next start. */
   turnOnLogging(): Promise<SaveResult>;
-  /** Every play in the log, including ones seen on earlier connections. */
+  /** Has the player update its database at each start, from its next one. */
+  turnOnAutoUpdate(): Promise<SaveResult>;
+  /** The sound fingerprints kept from earlier duplicate checks. */
+  soundMarks(): Promise<Record<string, string>>;
+  saveSoundMarks(marks: Record<string, string>): Promise<void>;
+  /** Every play in the player's log. */
   plays(): Promise<Play[]>;
   backupState(): Promise<BackupState>;
   /** Asks for the folder; false if cancelled. */

@@ -1,5 +1,8 @@
 # Rockbox UI
 
+> [!WARNING]
+> **About AI:** AI was used heavily to create this application, including its code, tests and documentation. I know, I hate it too. I just really wanted this thing to exist and didn't have the time to spend to learn how to make it myself. I'm putting this disclaimer here because I know that will bother some people and I want to be upfront about it. Anyway, the only AI feature in the application is [Smart Playlists](#smart-playlists), which finds songs that sound like your description. It uses a [LAION CLAP](https://github.com/LAION-AI/CLAP) machine learning model that runs on your computer, developed by Wu et al. in ["Large-scale Contrastive Language-Audio Pretraining with Feature Fusion and Keyword-to-Caption Augmentation"](https://arxiv.org/abs/2211.06687). If you turn Smart Playlists on, the same model also helps choose the suggested songs shown under a playlist.
+
 Manage the music and playlists on your [Rockbox](https://www.rockbox.org/) player from your computer. It works directly on the player's card, so playlists you change on the player show up in the app the next time you connect it.
 
 Rockbox UI is an independent project, not part of Rockbox.
@@ -32,6 +35,8 @@ The app is not signed with a paid developer certificate, so your computer may wa
 1. Connect your player by USB and choose its storage (disk) mode, or put its card in a card reader.
 2. Open Rockbox UI. It finds the card by itself. If it doesn't, click **Choose folder…** and pick the top level of the card, the folder that contains `.rockbox`.
 
+The first time the app sees a card it reads every song, which takes a while. It keeps the result on the card, so after that the card is shown at once, on any computer, and only new and changed songs are read, in the background.
+
 The card and its free space are shown at the top left. If you change files on the card while the app is open, choose **Rescan** from the **⋯** button there. When you have finished, click the eject button before unplugging.
 
 ## Browse
@@ -45,6 +50,7 @@ The card and its free space are shown at the top left. If you change files on th
 
 ## Play
 
+- Click a song to select it, and click it again to unselect it.
 - Double-click a song to play it on your computer. **Play** and **Shuffle** above a list start the whole list.
 - The bar at the bottom has shuffle, repeat (all songs or just one), volume and **Up next**.
 - **Up next** shows what is coming. **Play next** and **Add to queue** put songs there.
@@ -52,6 +58,19 @@ The card and its free space are shown at the top left. If you change files on th
 - Your keyboard's media keys work too.
 
 The app remembers your volume, shuffle, repeat, columns and where you were.
+
+## Change songs
+
+Right-click a song and choose **Song info** (or press Ctrl+I) to change its title, artist, album, numbers, year, genre, composer, cover picture or file name, then click **Save**.
+
+- Select several songs first to change what they share, or use **Edit album** on an album's page to change the whole album.
+- Tags and cover pictures can be changed in FLAC files; any song's file can be renamed. The sound is never touched.
+- **Undo** takes the last change back, until you change something else or close the app.
+- A renamed song keeps its place in playlists, its play count and its rating.
+- To see new tags in the player's database, choose **Update Now** on the player, or keep **Auto Update** on. Play counts and ratings are kept.
+- When the database has **Auto Update** off, the app says so and can turn it on, from the player's next start, with a line in `.rockbox/fixed.cfg`. Delete the line to control the setting on the player again.
+- **More tags**, in the same window, holds the comment, grouping, label and every other tag in the file, and you can add your own. **✕** removes one. A tag is a name and a value stored in the file; players and programs show the names they know and ignore the rest.
+- A cover picture is saved inside the song as a JPEG, at most 1000 pixels across. If the player is set to prefer image files, a `cover.jpg` in the folder still wins.
 
 ## Play counts and ratings
 
@@ -70,13 +89,13 @@ These are kept in the player's database, not in your music files. For them to wo
 
 Only plays on the player are counted. The player remembers the order songs were played in, not the dates. **Initialize Now** clears counts and ratings, so use **Update Now** for new music.
 
-## Listening
+## Stats
 
-**Listening** lists your most played songs, artists, albums and genres, with how long you listened to each. **Overview** also suggests favourites you have not played lately and songs you have never played. For a month or year it shows new and rising artists and the days and times you listen.
+**Stats** lists your most played songs, artists, albums and genres, with how long you listened to each. **Overview** also suggests favourites you have not played lately and songs you have never played. For a month or year it shows new and rising artists and the days and times you listen.
 
 - **All time** comes from the player's database, so it includes plays from before you used the app (see below for what it needs).
 - Months, years, time of day and days in a row come from the player's play log. Turn on **Settings**, **Playback Settings**, **Logging** on the player, or use the button on the page. Only plays from then on are logged.
-- Connect the player now and then. The app keeps its own copy of the log, so older months stay even if the player's log is removed.
+- These go as far back as the player's log does, so clearing it clears them. The **Last.fm scrobbler** on the player deletes the log after exporting it, unless you turn that off.
 - Dates and times are the player's clock, so check that it is set.
 
 ## Playlists
@@ -90,7 +109,7 @@ Only plays on the player are counted. The player remembers the order songs were 
 - The **⋯** button above a playlist renames, exports or deletes it. Deleting a playlist keeps its songs.
 - **Export** saves a copy of a playlist on your computer. **Import** adds a `.m3u` or `.m3u8` file as a new playlist, matching its entries to the songs on the card.
 
-Nothing changes on the card until you click **Save**. **Undo** and **Discard changes** work until then.
+Nothing changes on the card until you click **Save**. **Undo** works until then, even after **Discard changes**.
 
 ## Keyboard
 
@@ -104,7 +123,7 @@ On a Mac, use Cmd where this says Ctrl.
 | Ctrl+A | Select everything listed |
 | Ctrl+F | Search |
 | Ctrl+I | Song info |
-| Ctrl+Z | Undo a playlist change |
+| Ctrl+Z | Undo |
 | Ctrl+S | Save |
 | Delete | Remove from the playlist |
 | Alt+Left | Back |
@@ -131,7 +150,7 @@ With smart playlists turned on, songs that have been listened to are also sugges
 - It is off until you turn it on. The model (about 205 MB) is then downloaded once from huggingface.co. Your music is not sent anywhere.
 - The app listens to your songs in the background: ten seconds from the middle of every song first, then four more places in each. You can search as soon as some have been heard.
 - It waits while the computer is on battery, and during a backup or duplicate check. It slows down while you play music in the app.
-- What was heard is saved in `.rockbox/rockbox-ui-sounds.bin` on the card, so it is done once. Your music files are not changed.
+- What was heard is saved in `.rockbox/rockbox-ui/sounds.bin` on the card, so it is done once. Your music files are not changed.
 - It reads FLAC and MP3, and is not available on Intel Macs.
 
 ## Backup
@@ -147,22 +166,38 @@ The card is only read. Nothing in the backup is ever deleted: songs you remove f
 1. Start from a layout: cover on the left, big cover, or words only.
 2. Drag the pieces around the preview, and drag a corner to resize one. Tick the pieces you want, such as the title, progress bar, battery or clock.
 3. Choose colours, fonts from your player, and a background picture if you like.
-4. Name it and click **Save to card**.
+4. Name it and click **Save to card**. If you made a theme with that name before, the button says **Replace theme**.
 5. On the player, choose **Settings**, **Theme Settings**, **Browse Theme Files**, then your theme.
 
 Themes you made here can be opened and changed again. Other themes on the card are left as they are.
 
 The designer is for 320 by 240 colour screens. The preview uses your player's fonts; bars and menus may look slightly different on the player.
 
+## What is stored where
+
+The app adds these to `.rockbox/rockbox-ui` on the card. They describe that card, so they go where it goes:
+
+| File | Holds |
+|---|---|
+| `library.json` | What was read from each song, so the card opens quickly |
+| `covers.json` | Songs you gave a cover of their own |
+| `duplicates.json` | What duplicate checks have compared, so they are quicker next time |
+| `sounds.bin` | What smart playlists have heard |
+
+Your computer holds safety copies of what was changed or removed, the place of your backup, the smart playlist model and the app's own settings.
+
 ## Keeping your music safe
 
 - The app works on the card. It never changes or deletes the music stored on your computer.
-- Removing duplicates deletes files from the card for good. It lists them and asks first, and one copy of each song is kept.
+- Before a song's tags are changed, the old ones are copied to `edited-songs` on your computer. So are playlists and the player's database before a rename.
+- Removing duplicates keeps one copy of each song. It asks first, then moves the others off the card to `removed-songs` on your computer, and **Undo** puts them back. They stay there until you delete them.
 - Before your first rating, the player's database is copied to `database-backups` in the same place as the playlist backups below.
 - Before playlists are changed, the old versions are copied to your computer:
   - Windows: `%APPDATA%\rockbox-ui\playlist-backups`
   - Mac: `~/Library/Application Support/rockbox-ui/playlist-backups`
   - Linux: `~/.config/rockbox-ui/playlist-backups`
+
+  `removed-songs` is in the same place.
 
 ## Questions
 
