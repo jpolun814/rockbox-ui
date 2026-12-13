@@ -6,7 +6,8 @@ import { test, type TestContext } from 'node:test';
 import { FLACDecoder } from '@wasm-audio-decoders/flac';
 import { parseBuffer } from 'music-metadata';
 import { applyChanges, findChanges, loadTracks, saveTracks } from '../core/cache.js';
-import { planTags, readTags, writeHeader, type Picture } from '../core/flac.js';
+import { invert, writeSplices } from '../core/splice.js';
+import { planTags, readMeta, type Picture } from '../core/tags.js';
 import { readLibrary } from '../core/library.js';
 import { readHistory } from '../core/history.js';
 import { renamedPath, renameSong } from '../core/rename.js';
@@ -59,9 +60,11 @@ async function sound(file: Buffer): Promise<Float32Array> {
 
 const tagsOf = async (file: Buffer) => (await parseBuffer(file, { mimeType: 'audio/flac' })).common;
 
+const readTags = async (root: string, path: string) => (await readMeta(root, path)).other;
+
 async function change(root: string, tags: TagChange, picture?: Picture | null) {
-  const planned = (await planTags(root, 'song.flac', tags, picture))!;
-  await writeHeader(root, 'song.flac', planned.before, planned.after);
+  const planned = (await planTags(root, 'song.flac', { tags, ...(picture === undefined ? {} : { picture }) }))!;
+  await writeSplices(root, 'song.flac', planned.splices);
   return planned;
 }
 
@@ -99,8 +102,9 @@ for (const [name, options] of Object.entries({
     assert.equal((await tagsOf(bare)).picture, undefined);
     assert.deepEqual(await sound(bare), before);
     // Undoing walks back the same way.
-    const now = bare.subarray(0, bare.length - (original.length - first.before.length));
-    await writeHeader(root, 'song.flac', Buffer.from(now), first.before);
+    const front = first.splices[0]!.from;
+    const now = bare.subarray(0, bare.length - (original.length - front.length));
+    await writeSplices(root, 'song.flac', [{ at: 0, from: Buffer.from(now), to: front }]);
     assert.deepEqual(await readFile(join(root, 'song.flac')), original);
     assert.deepEqual(await readdir(root), ['song.flac']);
   });
@@ -110,14 +114,14 @@ test('other tags can be listed, changed, added and removed', async (t) => {
   const root = await folder(t);
   await write(root, 'song.flac', song({ extra: [[1, Buffer.alloc(100_000)]] }));
   assert.deepEqual(await readTags(root, 'song.flac'), [['REPLAYGAIN_TRACK_GAIN', '-6 dB']]);
-  const planned = (await planTags(root, 'song.flac', {}, undefined, {
-    mood: ['Calm', 'Slow'], COMMENT: ['two\nlines'], REPLAYGAIN_TRACK_GAIN: [],
+  const planned = (await planTags(root, 'song.flac', {
+    other: { mood: ['Calm', 'Slow'], COMMENT: ['two\nlines'], REPLAYGAIN_TRACK_GAIN: [] },
   }))!;
-  await writeHeader(root, 'song.flac', planned.before, planned.after);
+  await writeSplices(root, 'song.flac', planned.splices);
   assert.deepEqual(await readTags(root, 'song.flac'), [['MOOD', 'Calm'], ['MOOD', 'Slow'], ['COMMENT', 'two\nlines']]);
   assert.equal((await tagsOf(await readFile(join(root, 'song.flac')))).title, 'Old');
-  await assert.rejects(planTags(root, 'song.flac', {}, undefined, { TITLE: ['x'] }), /box of its own/);
-  await assert.rejects(planTags(root, 'song.flac', {}, undefined, { 'a=b': ['x'] }), /tag name/);
+  await assert.rejects(planTags(root, 'song.flac', { other: { TITLE: ['x'] } }), /box of its own/);
+  await assert.rejects(planTags(root, 'song.flac', { other: { 'a=b': ['x'] } }), /tag name/);
 });
 
 test('a saved copy of the songs is brought up to date by reading only what changed', async (t) => {
@@ -139,8 +143,8 @@ test('a saved copy of the songs is brought up to date by reading only what chang
   await utimes(join(root, loaded[0]!.path), later, later);
   assert.deepEqual(await findChanges(root, loaded), { read: [], gone: [] });
 
-  const planned = (await planTags(root, 'song.flac'.replace('song', 'change'), { title: 'Retagged' }, undefined))!;
-  await writeHeader(root, 'change.flac', planned.before, planned.after);
+  const planned = (await planTags(root, 'change.flac', { tags: { title: 'Retagged' } }))!;
+  await writeSplices(root, 'change.flac', planned.splices);
   await rm(join(root, 'gone.flac'));
   await write(root, 'new.flac', song());
   const changes = await findChanges(root, loaded);
@@ -155,11 +159,14 @@ test('refuses what it cannot change safely', async (t) => {
   const root = await folder(t);
   await write(root, 'bad.flac', 'this is not audio');
   await write(root, 'song.flac', song());
-  await assert.rejects(planTags(root, 'bad.flac', { title: 'x' }, undefined), /not a FLAC/);
-  await assert.rejects(planTags(root, 'song.mp3', { title: 'x' }, undefined), /Only FLAC/);
-  await assert.rejects(planTags(root, 'song.flac', {}, picture(20_000_000)), /too large/);
-  assert.equal(await planTags(root, 'song.flac', { title: 'Old' }, undefined), null);
-  await assert.rejects(writeHeader(root, 'song.flac', Buffer.from('something else'), Buffer.from('x')), /changed since/);
+  await assert.rejects(planTags(root, 'bad.flac', { tags: { title: 'x' } }), /not a FLAC/);
+  await assert.rejects(planTags(root, 'song.ogg', { tags: { title: 'x' } }), /kind of file/);
+  await assert.rejects(planTags(root, 'song.flac', { picture: picture(20_000_000) }), /too large/);
+  assert.equal(await planTags(root, 'song.flac', { tags: { title: 'Old' } }), null);
+  const wrong = [{ at: 0, from: Buffer.from('something else'), to: Buffer.from('x') }];
+  await assert.rejects(writeSplices(root, 'song.flac', wrong), /changed since/);
+  const two = [{ at: 2, from: Buffer.from('ab'), to: Buffer.from('abcd') }, { at: 8, from: Buffer.from('x'), to: Buffer.from('y') }];
+  assert.deepEqual(invert(two).map((splice) => splice.at), [2, 10]);
 });
 
 /** A database as Rockbox lays it out, and the check it makes when loading it into memory. */
@@ -242,4 +249,22 @@ test('a refused rename changes nothing', async (t) => {
   assert.throws(() => renamedPath('a.flac', 'x/y'), /cannot contain/);
   assert.throws(() => renamedPath('a.flac', '  '), /Give the file a name/);
   assert.ok(await stat(join(root, 'a.flac')));
+});
+
+test('volume tags leave the seek table alone, and leave room behind', async (t) => {
+  const root = await folder(t);
+  const points = Buffer.alloc(20 * 18);
+  for (let i = 0; i < 20; i++) points.writeUInt32BE(i * 100, i * 18 + 4);
+  const original = song({ extra: [[3, points]] });
+  await write(root, 'song.flac', original);
+  const gain = (value: string) => ({ other: { REPLAYGAIN_TRACK_GAIN: [value], REPLAYGAIN_ALBUM_GAIN: [value] } });
+
+  await writeSplices(root, 'song.flac', (await planTags(root, 'song.flac', gain('-6.00 dB')))!.splices);
+  const grown = await readFile(join(root, 'song.flac'));
+  assert.ok(grown.includes(points));
+  assert.deepEqual(await sound(grown), await sound(original));
+
+  // The room left behind takes the next change without moving the sound.
+  await writeSplices(root, 'song.flac', (await planTags(root, 'song.flac', gain('-12.00 dB')))!.splices);
+  assert.equal((await readFile(join(root, 'song.flac'))).length, grown.length);
 });

@@ -1,7 +1,9 @@
+import { createHash } from 'node:crypto';
 import { app, BrowserWindow, dialog, ipcMain, Menu, powerMonitor, protocol, shell } from 'electron';
 import { mkdir, readFile, stat, statfs, writeFile } from 'node:fs/promises';
 import { basename, dirname, extname, isAbsolute, join, relative } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { Worker } from 'node:worker_threads';
 import { backupFolder, planBackup, runBackup } from '../core/backup.js';
 import { applyChanges, findChanges, loadTracks, saveTracks } from '../core/cache.js';
 import { cardFile, MARKS, writeCardFile } from '../core/card-files.js';
@@ -10,7 +12,11 @@ import { eject } from '../core/eject.js';
 import { findCard, isCard } from '../core/find-card.js';
 import { AUTOUPDATE, LOGGING, RECORDING, setRating, turnOn } from '../core/history.js';
 import { readPlays } from '../core/playlog.js';
-import { planTags, readTags, writeHeader, type HeaderChange } from '../core/flac.js';
+import { checkCovers, folderPicture, folders } from '../core/covers.js';
+import { GAIN_NAMES } from '../core/edits.js';
+import { measuredHere } from '../core/measure.js';
+import { invert, writeSplices } from '../core/splice.js';
+import { planTags, readMeta, type FileChange } from '../core/tags.js';
 import { assemble, knownPaths, readLibrary, readPlaylists, readTrack } from '../core/library.js';
 import { renamedPath, renameSong } from '../core/rename.js';
 import { planRemoval, removeDuplicates, restoreRemoval } from '../core/remove.js';
@@ -18,8 +24,10 @@ import { savePlaylists } from '../core/save.js';
 import { bitmap, cardFonts, cardThemes, fontBytes, openTheme, saveTheme } from '../core/theme.js';
 import { decodePlaylist, exportText, matchEntries } from '../core/transfer.js';
 import { albumKey } from '../shared/browse.js';
+import { canTag } from '../shared/formats.js';
+import type { Loudness } from '../shared/loudness.js';
 import type { Design } from '../shared/theme.js';
-import type { BackupState, CardState, DuplicateChoice, ImportedEntry, PlaylistChange, SaveResult, SongEdit, Track, UndoResult } from '../shared/types.js';
+import type { BackupState, BulkResult, CardState, DuplicateChoice, ImportedEntry, PlaylistChange, SaveResult, SongEdit, Track, UndoResult } from '../shared/types.js';
 import { coverFor, forgetCovers, hasOwnCover, loadOwnCovers, prepareCover, setOwnCovers } from './art.js';
 import { serveAudio } from './serve-audio.js';
 import { Smart } from './smart.js';
@@ -53,6 +61,9 @@ const smart = new Smart({
     ejecting ? 'for the card to be ejected'
     : backingUp ? 'for the backup to finish'
     : checking ? 'for the card to be checked'
+    : fixing ? 'for the covers to be fixed'
+    // With a moment's grace between one song and the next.
+    : measuring || Date.now() - measuredAt < 10_000 ? 'for the volume to be measured'
     : scanning ? 'for the duplicate check to finish'
     : powerMonitor.isOnBatteryPower() ? 'for the computer to be plugged in'
     : null,
@@ -232,6 +243,7 @@ async function remove(choices: DuplicateChoice[]): Promise<SaveResult | { kind: 
 
 async function undo(): Promise<UndoResult> {
   if (state.kind !== 'ready' || ejecting) return { kind: 'failed', message: 'The card is not connected.' };
+  if (fixing) return { kind: 'failed', message: 'Wait for the covers to be fixed, or stop that first.' };
   if (lastChange?.root !== state.library.root) return { kind: 'failed', message: 'There is nothing to undo.' };
   if (backingUp) return { kind: 'failed', message: 'Wait for the backup to finish, or stop it first.' };
   try {
@@ -250,6 +262,7 @@ async function reread(root: string, paths: readonly string[], renamed: ReadonlyM
   if (state.kind !== 'ready') return;
   const changed = new Set(paths);
   const tracks: Track[] = [];
+  const moved: { from: string; to: string; was: number; size: number }[] = [];
   for (const track of state.library.tracks) {
     if (!changed.has(track.path)) {
       tracks.push(track);
@@ -257,7 +270,10 @@ async function reread(root: string, paths: readonly string[], renamed: ReadonlyM
     }
     const read = await readTrack(root, renamed.get(track.path) ?? track.path);
     tracks.push(track.history ? { ...read, history: track.history } : read);
+    moved.push({ from: track.path, to: read.path, was: track.size, size: read.size });
   }
+  // The sound is as it was, so what smart playlists heard still holds.
+  await smart.changed(moved);
   forgetCovers();
   state = { kind: 'ready', library: { ...state.library, artVersion: ++artVersion } };
   await reshow(root, tracks, [...renamed.values()]);
@@ -277,6 +293,7 @@ async function editSongs({ paths, tags, other = {}, cover, name }: SongEdit): Pr
   if (state.kind !== 'ready' || ejecting) return { kind: 'failed', message: 'The card is not connected.' };
   if (backingUp) return { kind: 'failed', message: 'Wait for the backup to finish, or stop it first.' };
   if (scanning) return { kind: 'failed', message: 'Wait for the duplicate check to finish.' };
+  if (fixing) return { kind: 'failed', message: 'Wait for the covers to be fixed, or stop that first.' };
   const { library } = state;
   const { root } = library;
   const known = new Set(library.tracks.map((t) => t.path));
@@ -284,17 +301,17 @@ async function editSongs({ paths, tags, other = {}, cover, name }: SongEdit): Pr
     return { kind: 'failed', message: 'Those songs are no longer on the card.' };
   }
   const folder = join(app.getPath('userData'), 'edited-songs', stampNow());
-  const written: HeaderChange[] = [];
+  const written: FileChange[] = [];
   let newPath: string | null = null;
   let problem: string | null = null;
   try {
     const picture = cover ? prepareCover(Buffer.from(cover)) : cover;
     const target = name === undefined ? null : renamedPath(paths[0]!, name);
     // Every file is worked out before the first is written, so a bad one stops them all.
-    const planned: HeaderChange[] = [];
+    const planned: FileChange[] = [];
     if (Object.keys(tags).length || Object.keys(other).length || picture !== undefined) {
       for (const path of paths) {
-        const change = await planTags(root, path, tags, picture, other);
+        const change = await planTags(root, path, { tags, other, ...(picture === undefined ? {} : { picture }) });
         if (change) planned.push(change);
       }
     }
@@ -302,8 +319,8 @@ async function editSongs({ paths, tags, other = {}, cover, name }: SongEdit): Pr
       // The old description is kept on the computer as well as in memory.
       const copy = join(folder, `${change.path}.original-tags`);
       await mkdir(dirname(copy), { recursive: true });
-      await writeFile(copy, change.before);
-      await writeHeader(root, change.path, change.before, change.after);
+      await writeFile(copy, Buffer.concat(change.splices.map((s) => s.from)));
+      await writeSplices(root, change.path, change.splices);
       written.push(change);
     }
     if (target && target !== paths[0]) {
@@ -327,7 +344,7 @@ async function editSongs({ paths, tags, other = {}, cover, name }: SongEdit): Pr
           await renameSong(root, newPath, paths[0]!, join(folder, 'undo'));
           if (hasOwnCover(newPath)) await setOwnCovers([paths[0]!], [newPath]);
         }
-        for (const { path, before, after } of written) await writeHeader(root, path, after, before);
+        for (const { path, splices } of written) await writeSplices(root, path, invert(splices));
         if (covered.length) await setOwnCovers(before, covered);
         const current = newPath ? [newPath] : written.map((c) => c.path);
         await reread(root, current, new Map(newPath ? [[newPath, paths[0]!]] : []));
@@ -341,6 +358,147 @@ async function editSongs({ paths, tags, other = {}, cover, name }: SongEdit): Pr
   return { kind: 'saved', backup: done ? folder : null };
 }
 
+/** Set while covers are being fixed, which can take a while; aborting stops after the song in hand. */
+let fixing: AbortController | null = null;
+
+/** Those of these songs that are on the card and can be written now. */
+function writable(paths: readonly string[]): { root: string; paths: string[] } {
+  if (state.kind !== 'ready' || ejecting) throw new Error('The card is not connected.');
+  if (backingUp) throw new Error('Wait for the backup to finish, or stop it first.');
+  if (scanning) throw new Error('Wait for the duplicate check to finish.');
+  const known = new Set(state.library.tracks.map((t) => t.path));
+  return { root: state.library.root, paths: paths.filter((p) => known.has(p) && canTag(p)) };
+}
+
+/**
+ * Gives each of these songs a cover the player can show, made from the one it has or the
+ * picture in its folder. What each had is kept on the computer, once however many share it.
+ */
+async function fixCovers(asked: readonly string[]): Promise<BulkResult> {
+  if (fixing) throw new Error('Covers are already being fixed.');
+  const { root, paths } = writable(asked);
+  const folder = join(app.getPath('userData'), 'edited-songs', stampNow(), 'covers');
+  const done: { path: string; was: string | null }[] = [];
+  const failed: string[] = [];
+  const list = folders(root);
+  const prepared = new Map<string, ReturnType<typeof prepareCover>>();
+  fixing = new AbortController();
+  try {
+    let count = 0;
+    for (const path of paths) {
+      if (fixing.signal.aborted) break;
+      try {
+        const { shown } = await readMeta(root, path);
+        const beside = shown ? null : await folderPicture(list, path);
+        const source = shown?.data ?? (beside ? await readFile(join(root, beside)) : null);
+        if (!source) throw new Error('there is no picture to use');
+        const key = createHash('sha1').update(source).digest('hex');
+        const picture = prepared.get(key) ?? prepareCover(source);
+        prepared.set(key, picture);
+        const change = await planTags(root, path, { shown: picture });
+        if (change) {
+          let was: string | null = null;
+          if (shown) {
+            was = join(folder, createHash('sha1').update(shown.item).digest('hex'));
+            await mkdir(folder, { recursive: true });
+            await writeFile(was, shown.item);
+          }
+          await writeSplices(root, path, change.splices);
+          done.push({ path, was });
+        }
+      } catch (error) {
+        failed.push(`${path}: ${(error as Error).message}`);
+      }
+      window?.webContents.send('covers:progress', ++count, paths.length);
+    }
+  } finally {
+    fixing = null;
+  }
+  if (done.length) {
+    lastChange = {
+      root,
+      undo: async () => {
+        for (const { path, was } of done) {
+          const change = await planTags(root, path, { shown: was ? { item: await readFile(was) } : null });
+          if (change) await writeSplices(root, path, change.splices);
+        }
+        await reread(root, done.map((d) => d.path));
+        return [];
+      },
+    };
+    await reread(root, done.map((d) => d.path));
+  }
+  return { changed: done.length, failed };
+}
+
+/** The volume information written in the current run, as each song had it before. */
+let gainRun: { id: number; root: string; before: Map<string, Record<string, string[]>> } | null = null;
+
+async function writeGain(id: number, songs: readonly { path: string; tags: Record<string, string[]> }[]): Promise<BulkResult> {
+  if (fixing) throw new Error('Wait for the covers to be fixed, or stop that first.');
+  const { root, paths } = writable(songs.map((s) => s.path));
+  const allowed = new Set(paths);
+  if (gainRun?.id !== id || gainRun.root !== root) gainRun = { id, root, before: new Map() };
+  const { before } = gainRun;
+  const written: string[] = [];
+  const failed: string[] = [];
+  for (const { path, tags } of songs) {
+    if (!allowed.has(path)) continue;
+    try {
+      // Nothing but volume information is written this way.
+      const wanted = Object.fromEntries(GAIN_NAMES.map((name) => [name, tags[name] ?? []]));
+      const { other } = await readMeta(root, path);
+      const had = Object.fromEntries(GAIN_NAMES.map((name) => [name, other.filter(([n]) => n === name).map(([, v]) => v)]));
+      const change = await planTags(root, path, { other: wanted });
+      if (!change) continue;
+      await writeSplices(root, path, change.splices);
+      written.push(path);
+      if (!before.has(path)) before.set(path, had);
+    } catch (error) {
+      failed.push(`${path}: ${(error as Error).message}`);
+    }
+  }
+  if (before.size) {
+    lastChange = {
+      root,
+      undo: async () => {
+        for (const [path, other] of before) {
+          const change = await planTags(root, path, { other });
+          if (change) await writeSplices(root, path, change.splices);
+        }
+        await reread(root, [...before.keys()]);
+        gainRun = null;
+        return [];
+      },
+    };
+  }
+  if (written.length) await reread(root, written);
+  return { changed: written.length, failed };
+}
+
+/** How loud a song is, or null for a format the screen has to decode. */
+function measureSong(path: string): Promise<Loudness> | null {
+  if (state.kind !== 'ready' || ejecting) throw new Error('The card is not connected.');
+  const { root, tracks } = state.library;
+  if (!tracks.some((t) => t.path === path)) throw new Error('That song is no longer on the card.');
+  if (!measuredHere(path)) return null;
+  measuring++;
+  return new Promise<Loudness>((done, fail) => {
+    const worker = new Worker(new URL('./measure-worker.js', import.meta.url), { workerData: join(root, path) });
+    worker.once('message', done);
+    worker.once('error', fail);
+    // Does nothing once an answer or an error has arrived.
+    worker.once('exit', () => fail(new Error('the measuring stopped')));
+  }).finally(() => {
+    measuring--;
+    measuredAt = Date.now();
+  });
+}
+
+/** Songs being measured, and when the last one was done. */
+let measuring = 0;
+let measuredAt = 0;
+
 /** One thing writes to the card at a time, as ratings and renames share the database. */
 function inTurn<T>(job: () => Promise<T>): Promise<T> {
   const result = rating.then(job);
@@ -351,6 +509,8 @@ function inTurn<T>(job: () => Promise<T>): Promise<T> {
 async function ejectCard(): Promise<string | null> {
   if (state.kind !== 'ready' || ejecting) return 'The card is not connected.';
   if (scanning) return 'Wait for the duplicate check to finish.';
+  if (fixing) return 'Wait for the covers to be fixed, or stop that first.';
+  if (measuring) return 'Wait for the volume to be measured, or stop that first.';
   if (backingUp) return 'Wait for the backup to finish, or stop it first.';
   ejecting = true;
   try {
@@ -508,6 +668,7 @@ async function startBackup() {
   const { folder, last } = await readNote();
   if (!folder) throw new Error('Choose a folder first.');
   if (backingUp) throw new Error('A backup is already running.');
+  if (fixing) throw new Error('Wait for the covers to be fixed, or stop that first.');
   backingUp = new AbortController();
   try {
     // One made before must still be there; a new one is made now.
@@ -539,7 +700,7 @@ async function startBackup() {
 function busy(): string | null {
   if (unsaved) return 'Save or discard your playlist changes first.';
   if (backingUp) return 'Wait for the backup to finish, or stop it first.';
-  if (ejecting || scanning) return 'Wait for the card to be finished with first.';
+  if (ejecting || scanning || fixing || measuring) return 'Wait for the card to be finished with first.';
   return null;
 }
 
@@ -626,11 +787,28 @@ function registerHandlers(): void {
   });
   ipcMain.handle('card:remove-duplicates', (_event, choices: DuplicateChoice[]) => remove(choices));
   ipcMain.handle('card:undo', () => inTurn(undo));
+  ipcMain.handle('covers:check', async (_event, paths?: string[]) => {
+    await checked;
+    if (state.kind !== 'ready') throw new Error('The card is not connected.');
+    const { root, tracks } = state.library;
+    const wanted = paths && new Set(paths);
+    let reported = 0;
+    return checkCovers(root, wanted ? tracks.filter((t) => wanted.has(t.path)) : tracks, (done, total) => {
+      if (done - reported < total / 100 && done !== total) return;
+      reported = done;
+      window?.webContents.send('covers:progress', done, total);
+    });
+  });
+  ipcMain.handle('covers:fix', (_event, paths: string[]) => inTurn(() => fixCovers(paths)));
+  ipcMain.handle('covers:cancel', () => fixing?.abort());
+  ipcMain.handle('gain:measure', (_event, path: string) => measureSong(path));
+  ipcMain.handle('gain:write', (_event, run: number, songs: { path: string; tags: Record<string, string[]> }[]) =>
+    inTurn(() => writeGain(run, songs)));
   ipcMain.handle('card:tags', async (_event, paths: string[]) => {
     const root = connected();
     const known = new Set(state.kind === 'ready' ? state.library.tracks.map((t) => t.path) : []);
     const tags: [string, string][][] = [];
-    for (const path of paths) tags.push(known.has(path) ? await readTags(root, path) : []);
+    for (const path of paths) tags.push(known.has(path) ? (await readMeta(root, path)).other : []);
     return tags;
   });
   ipcMain.handle('card:edit', (_event, edit: SongEdit) => inTurn(() => editSongs(edit)));

@@ -5,6 +5,7 @@ import { dirname, join } from 'node:path';
 import { parseFile } from 'music-metadata';
 import { cardFile, COVERS, writeCardFile } from '../core/card-files.js';
 import { albumKey } from '../shared/browse.js';
+import { LARGEST_COVER, pictureInfo } from '../shared/pictures.js';
 import type { Track } from '../shared/types.js';
 
 /** Rows need small pictures; covers shown big need more detail. */
@@ -71,12 +72,10 @@ export function prepareCover(data: Buffer): { data: Buffer; width: number; heigh
   const image = nativeImage.createFromBuffer(data);
   if (image.isEmpty()) throw new Error('That picture could not be read. Choose a JPEG or PNG.');
   const { width, height } = image.getSize();
-  const largest = 1000;
-  // "Progressive" JPEGs, marked FF C2, are not shown by the player.
-  const ordinary = data[0] === 0xff && data[1] === 0xd8 && data.includes(Buffer.from([0xff, 0xc0]))
-    && !data.includes(Buffer.from([0xff, 0xc2]));
-  if (ordinary && width <= largest && height <= largest) return { data, width, height };
-  const scale = Math.min(1, largest / Math.max(width, height));
+  const info = pictureInfo(data);
+  const ordinary = info.format === 'jpeg' && info.jfif && !info.progressive;
+  if (ordinary && width <= LARGEST_COVER && height <= LARGEST_COVER) return { data, width, height };
+  const scale = Math.min(1, LARGEST_COVER / Math.max(width, height));
   const resized = scale < 1
     ? image.resize({ width: Math.round(width * scale), height: Math.round(height * scale), quality: 'best' }) : image;
   return { data: resized.toJPEG(92), ...resized.getSize() };

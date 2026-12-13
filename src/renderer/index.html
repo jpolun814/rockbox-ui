@@ -31,6 +31,8 @@
     <button class="nav" data-page="listening" data-icon="listening">Stats</button>
     <button class="nav" data-page="smart" data-icon="smart">Smart playlist</button>
     <button class="nav" data-page="duplicates" data-icon="duplicates">Duplicates</button>
+    <button class="nav" data-page="covers" data-icon="covers">Covers</button>
+    <button class="nav" data-page="volume" data-icon="volume">Volume</button>
     <button class="nav" data-page="backup" data-icon="backup">Backup</button>
     <button class="nav" data-page="themes" data-icon="themes">Themes</button>
 
@@ -97,6 +99,21 @@
     </div>
     <div id="grid" hidden></div>
     <div id="dupes" hidden></div>
+    <div id="covers" hidden></div>
+    <div id="loudness" hidden>
+      <h2 id="loudness-title"></h2>
+      <p>Some songs are recorded much louder than others. The app can measure each one and note it in the file, so the player plays them all at an even volume. The sound itself is not changed.</p>
+      <p id="loudness-off">Your player is set to ignore this. To use it, on the player choose Settings, Playback Settings, Replaygain, Replaygain Type.</p>
+      <p id="loudness-current"></p>
+      <progress id="loudness-progress" value="0" aria-label="Measuring progress" hidden></progress>
+      <div class="backup-actions">
+        <button class="primary" id="loudness-start"></button>
+        <button id="loudness-stop">Stop</button>
+        <button class="quiet" id="loudness-again">Measure every song again</button>
+      </div>
+      <p id="loudness-outcome" role="status"></p>
+      <ul id="loudness-failed"></ul>
+    </div>
     <div id="smart" hidden>
       <div id="smart-start" hidden>
         <h2>Describe what you want to hear</h2>

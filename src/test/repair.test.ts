@@ -5,7 +5,7 @@ import { candidates, repairs, replaceAt } from '../shared/repair.js';
 import type { PlaylistEntry, Track } from '../shared/types.js';
 
 const track = (path: string, title = ''): Track => ({
-  path, title, artist: '', album: '', albumArtist: '', trackNo: null, discNo: null, duration: 1, readable: true,
+  path, title, artist: '', album: '', albumArtist: '', trackNo: null, discNo: null, duration: 1, readable: true, gain: false,
   genres: [], year: null, composer: '', label: '', added: 0, modified: 0, size: 1, format: 'FLAC', sampleRate: null, bitDepth: null, bitrate: null,
 });
 const tracks = [

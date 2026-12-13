@@ -9,7 +9,7 @@ import { cardFile, SONGS, writeCardFile } from './card-files.js';
 import { findAudio, readTracks } from './library.js';
 
 /** Goes up whenever more or different things are read from a song. */
-const VERSION = 1;
+const VERSION = 2;
 
 /** What each card's list holds, so that it is only written when it would change. */
 const held = new Map<string, string>();

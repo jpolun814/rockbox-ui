@@ -31,6 +31,7 @@ const note = () => join(app.getPath('userData'), 'smart.json');
 /** How often what has been heard is put on the card. */
 const SAVE_EVERY = 45_000;
 const BETWEEN_WHILE_PLAYING = 2000;
+const SAVE_AFTER = 15_000;
 const pause = (ms: number) => new Promise((done) => setTimeout(done, ms));
 
 export class Smart {
@@ -47,6 +48,7 @@ export class Smart {
   private skipped = new Set<string>();
   private unsaved = 0;
   private savedAt = 0;
+  private later: NodeJS.Timeout | undefined;
   private running: Promise<void> | null = null;
   private stopping = false;
   private paused = false;
@@ -185,6 +187,31 @@ export class Smart {
     await writeSounds(this.root, this.sounds);
     this.unsaved = 0;
     this.savedAt = Date.now();
+  }
+
+  /**
+   * Keeps what was heard with songs whose tags or names the app has changed, as the
+   * sound in them is as it was.
+   */
+  async changed(songs: readonly { from: string; to: string; was: number; size: number }[]): Promise<void> {
+    const card = this.host.card();
+    if (!card) return;
+    try {
+      await this.open(card.root);
+      for (const { from, to, was, size } of songs) {
+        const sound = this.sounds.get(from);
+        if (!sound || sound.size !== was || (from === to && was === size)) continue;
+        this.sounds.delete(from);
+        this.sounds.set(to, { ...sound, size });
+        this.unsaved++;
+      }
+      // The file is large, so many changes in a row are written together. While
+      // listening is under way, its own next save takes these along.
+      clearTimeout(this.later);
+      if (!this.running) this.later = setTimeout(() => void this.save().catch(() => {}), SAVE_AFTER);
+    } catch {
+      // At worst these songs are listened to again.
+    }
   }
 
   /** Songs for a description, from what has been heard so far. */

@@ -1,4 +1,5 @@
 /** One song or several: what is known about them, and the fields that can be changed. */
+import { canTag } from '../shared/formats.js';
 import type { SongEdit, TagChange, TagName, Track } from '../shared/types.js';
 import { added, lastPlayed, quality, stars } from './columns.js';
 import { clock, showArt } from './player.js';
@@ -152,7 +153,7 @@ export function showInfo(
   const first = list[0];
   if (!first) return;
   const one = list.length === 1;
-  const flac = list.every((t) => t.format === 'FLAC' && t.readable);
+  const editable = list.every((t) => canTag(t.path) && t.readable);
   const file = first.path.slice(first.path.lastIndexOf('/') + 1);
   const dot = file.lastIndexOf('.');
   const stem = file.slice(0, dot);
@@ -160,8 +161,8 @@ export function showInfo(
   byId('info-title').textContent = one ? first.title : `${list.length} songs`;
   const art = byId<HTMLImageElement>('info-art');
   showArt(art, list.map((t) => t.path), true);
-  byId('info-cover-buttons').hidden = !flac;
-  byId('info-note').textContent = !flac ? 'Tags and cover pictures can be changed in FLAC files.'
+  byId('info-cover-buttons').hidden = !editable;
+  byId('info-note').textContent = !editable ? 'Tags and cover pictures can be changed in FLAC, MP3 and M4A files.'
     : one ? '' : 'Only what you change is saved, to every one of these songs.';
 
   // What each box started as, to tell what was changed.
@@ -170,7 +171,7 @@ export function showInfo(
     const values = new Set(list.map(VALUES[input.name as TagName]));
     input.value = values.size === 1 ? [...values][0]! : '';
     input.placeholder = values.size === 1 ? '' : 'Several values';
-    input.disabled = !flac;
+    input.disabled = !editable;
     const label = input.closest('label')!;
     label.hidden = !one && label.dataset.single !== undefined;
     initial.set(input, input.value);
@@ -190,12 +191,12 @@ export function showInfo(
   }));
 
   const more = byId<HTMLDetailsElement>('info-more');
-  more.hidden = !flac;
+  more.hidden = !editable;
   more.open = false;
   byId('info-other').replaceChildren();
   const opening = ++shown;
   let others: OtherTags | null = null;
-  if (flac) {
+  if (editable) {
     read(list.map((t) => t.path)).then(
       (files) => { if (opening === shown) others = otherTags(files); },
       (error: Error) => { if (opening === shown) byId('info-other').textContent = `Could not read them: ${error.message}`; },

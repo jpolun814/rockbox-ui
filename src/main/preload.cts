@@ -32,6 +32,14 @@ const api: CardApi = {
     ipcRenderer.on('card:duplicate-progress', (_event, done: number, total: number) => listener(done, total));
   },
   removeDuplicates: (choices) => ipcRenderer.invoke('card:remove-duplicates', choices),
+  checkCovers: (paths) => ipcRenderer.invoke('covers:check', paths),
+  fixCovers: (paths) => ipcRenderer.invoke('covers:fix', paths),
+  cancelCovers: () => ipcRenderer.invoke('covers:cancel'),
+  onCoverProgress: (listener) => {
+    ipcRenderer.on('covers:progress', (_event, done: number, total: number) => listener(done, total));
+  },
+  measureSong: (path) => ipcRenderer.invoke('gain:measure', path),
+  writeGain: (run, songs) => ipcRenderer.invoke('gain:write', run, songs),
   readTags: (paths) => ipcRenderer.invoke('card:tags', paths),
   editSongs: (edit) => ipcRenderer.invoke('card:edit', edit),
   undo: () => ipcRenderer.invoke('card:undo'),

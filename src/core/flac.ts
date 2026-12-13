@@ -1,10 +1,10 @@
 /**
- * Changes the tags and cover picture inside FLAC files. Only the descriptive blocks
- * before the audio are rewritten; the audio is carried over byte for byte.
+ * The tags and cover picture inside FLAC files. Only the descriptive blocks before the
+ * audio are rewritten.
  */
-import { open, readFile, rename, rm } from 'node:fs/promises';
-import { basename, dirname, join } from 'node:path';
 import type { TagChange, TagName } from '../shared/types.js';
+import type { Meta, Picture, TagEdit } from './edits.js';
+import type { Splice } from './splice.js';
 
 const STREAMINFO = 0;
 const PADDING = 1;
@@ -13,8 +13,6 @@ const PICTURE = 6;
 /** Room left after a file has had to grow, so the next change can be made in place. */
 const SPARE = 8192;
 const LARGEST = 0xffffff;
-
-export interface Picture { data: Buffer; width: number; height: number }
 
 interface Block { type: number; data: Buffer }
 
@@ -31,8 +29,6 @@ const KEYS: Record<TagName, string[]> = {
   composer: ['COMPOSER'],
 };
 
-/** Vorbis names are printable ASCII, without the "=" that ends them. */
-const NAME = /^[ -<>-}]+$/;
 const MAIN = new Set(Object.values(KEYS).flat());
 
 /** An ID3 tag if one was stuck on the front, then the blocks, up to the audio. */
@@ -116,9 +112,6 @@ function comments(old: Buffer | undefined, change: TagChange, other: Record<stri
   }
   for (const [given, values] of Object.entries(other)) {
     const key = given.trim().toUpperCase();
-    if (!NAME.test(key)) throw new Error(`"${given}" cannot be used as a tag name.`);
-    // These have boxes of their own, and the picture is changed as a picture.
-    if (MAIN.has(key) || key === 'METADATA_BLOCK_PICTURE') throw new Error(`"${given}" has a box of its own above.`);
     const found = entries.findIndex((e) => keyOf(e) === key);
     const rest = entries.filter((e) => keyOf(e) !== key);
     const added = values.filter((v) => v.trim()).map((v) => Buffer.from(`${key}=${v}`, 'utf8'));
@@ -147,27 +140,6 @@ function listed(block: Buffer): [string, string][] {
   return tags;
 }
 
-/** Every other tag in a file. Only as much of the file is read as holds them. */
-export async function readTags(root: string, path: string): Promise<[string, string][]> {
-  if (!/\.flac$/i.test(path)) return [];
-  const handle = await open(join(root, path), 'r');
-  try {
-    const { size } = await handle.stat();
-    for (let length = 65536; ; length *= 4) {
-      const head = Buffer.alloc(Math.min(length, size));
-      await handle.read(head, 0, head.length, 0);
-      try {
-        const block = parse(head).blocks.find((b) => b.type === COMMENT);
-        return block ? listed(block.data) : [];
-      } catch (error) {
-        if (head.length === size) throw error;
-      }
-    }
-  } finally {
-    await handle.close();
-  }
-}
-
 function pictureBlock({ data, width, height }: Picture): Buffer {
   const numbers = (...values: number[]) => {
     const bytes = Buffer.alloc(values.length * 4);
@@ -179,91 +151,53 @@ function pictureBlock({ data, width, height }: Picture): Buffer {
   return Buffer.concat([numbers(3, mime.length), mime, numbers(0, width, height, 24, 0, data.length), data]);
 }
 
-function changed(
-  blocks: readonly Block[], change: TagChange, picture: Picture | null | undefined, other: Record<string, string[]>,
-): Block[] {
+/** Where the picture's own bytes are within a picture block. */
+function pictureData(block: Buffer): Buffer {
+  let at = 4;
+  at += 4 + block.readUInt32BE(at);
+  at += 4 + block.readUInt32BE(at) + 16;
+  return block.subarray(at + 4, at + 4 + block.readUInt32BE(at));
+}
+
+function changed(blocks: readonly Block[], { tags = {}, other = {}, picture, shown }: TagEdit): Block[] {
   let result = [...blocks];
-  if (Object.keys(change).length || Object.keys(other).length) {
+  if (Object.keys(tags).length || Object.keys(other).length) {
     const at = result.findIndex((b) => b.type === COMMENT);
-    const block = { type: COMMENT, data: comments(result[at]?.data, change, other) };
+    const block = { type: COMMENT, data: comments(result[at]?.data, tags, other) };
     if (at < 0) result.splice(1, 0, block);
     else result[at] = block;
   }
+  const first = () => result.findIndex((b) => b.type === PICTURE);
+  const put = (data: Buffer, replace: boolean) => {
+    const at = first();
+    result.splice(at < 0 ? result.length : at, replace && at >= 0 ? 1 : 0, { type: PICTURE, data });
+  };
   if (picture !== undefined) {
     // A new cover replaces the front and unlabelled pictures; back covers and the like stay.
     result = result.filter((b) => b.type !== PICTURE || (picture !== null && ![0, 3].includes(b.data.readUInt32BE(0))));
     // First among pictures, as the player and most programs show only the first.
-    if (picture) {
-      const first = result.findIndex((b) => b.type === PICTURE);
-      result.splice(first < 0 ? result.length : first, 0, { type: PICTURE, data: pictureBlock(picture) });
-    }
+    if (picture) put(pictureBlock(picture), false);
   }
+  if (shown === null && first() >= 0) result.splice(first(), 1);
+  if (shown) put('item' in shown ? shown.item : pictureBlock(shown), true);
   return result;
 }
 
-/** What goes before the audio, before and after one change to one file. */
-export interface HeaderChange { path: string; before: Buffer; after: Buffer }
-
-/** Works out the change without writing it, or null when it changes nothing. */
-export async function planTags(
-  root: string, path: string, change: TagChange, picture: Picture | null | undefined,
-  other: Record<string, string[]> = {},
-): Promise<HeaderChange | null> {
-  if (!/\.flac$/i.test(path)) throw new Error(`Only FLAC files can be changed, and "${path}" is not one.`);
-  const file = await readFile(join(root, path));
+/** The change to a whole file, or null when it changes nothing. */
+export function planFlac(file: Buffer, edit: TagEdit): Splice[] | null {
   const { prefix, blocks, audioStart } = parse(file);
-  const before = Buffer.from(file.subarray(0, audioStart));
-  const after = build(prefix, changed(blocks, change, picture, other), audioStart);
-  return after.equals(before) ? null : { path, before, after };
+  const from = Buffer.from(file.subarray(0, audioStart));
+  const to = build(prefix, changed(blocks, edit), audioStart);
+  return to.equals(from) ? null : [{ at: 0, from, to }];
 }
 
-/**
- * Replaces what goes before the audio. `from` must still be there. When the length is
- * the same only those bytes are written; otherwise a new copy is made beside the file
- * and swapped in. Either way the result is read back.
- */
-export async function writeHeader(root: string, path: string, from: Buffer, to: Buffer): Promise<void> {
-  const target = join(root, path);
-  const file = await readFile(target);
-  if (!file.subarray(0, from.length).equals(from)) throw new Error(`"${path}" has changed since.`);
-
-  if (from.length === to.length) {
-    const handle = await open(target, 'r+');
-    try {
-      await handle.write(to, 0, to.length, 0);
-      await handle.sync();
-      const written = Buffer.alloc(to.length);
-      await handle.read(written, 0, to.length, 0);
-      if (!written.equals(to)) throw new Error(`"${path}" was not written correctly.`);
-    } finally {
-      await handle.close();
-    }
-    return;
-  }
-
-  const whole = Buffer.concat([to, file.subarray(from.length)]);
-  const temp = join(dirname(target), '.rockbox-ui-saving');
-  try {
-    const handle = await open(temp, 'w');
-    try {
-      await handle.writeFile(whole);
-      await handle.sync();
-    } finally {
-      await handle.close();
-    }
-    if (!(await readFile(temp)).equals(whole)) throw new Error(`"${path}" was not written correctly.`);
-    // Swapped in by two renames rather than one: Windows then gives the new file the
-    // old one's creation date, which is when the song was added.
-    const old = join(dirname(target), `.${basename(target)}.rockbox-ui-replaced`);
-    await rename(target, old);
-    try {
-      await rename(temp, target);
-    } catch (error) {
-      await rename(old, target);
-      throw error;
-    }
-    await rm(old);
-  } finally {
-    await rm(temp, { force: true });
-  }
+/** Reads from the start of a file; throws if `head` stops before the audio. */
+export function flacMeta(head: Buffer): Meta {
+  const { blocks } = parse(head);
+  const comment = blocks.find((b) => b.type === COMMENT);
+  const picture = blocks.find((b) => b.type === PICTURE);
+  return {
+    other: comment ? listed(comment.data) : [],
+    shown: picture ? { data: pictureData(picture.data), item: picture.data } : null,
+  };
 }

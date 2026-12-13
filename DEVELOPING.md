@@ -33,7 +33,19 @@ Themes are written only to `.rockbox/themes` and `.rockbox/wps`, and never over 
 
 ## Changing songs
 
-`src/core/flac.ts` rewrites only the blocks before a FLAC file's audio, in place when they fit. `src/core/rename.ts` renames a file and everything that refers to it by name. A tag change alters the file's time, so Rockbox's Update Now adds the song again and carries its statistics over by file name and length. The player shows embedded covers only when they are baseline JPEG (`apps/playback.c`).
+`src/core/tags.ts` picks the writer for a file: `flac.ts`, `id3.ts` or `mp4.ts`. Each returns the stretches of the file to replace, and `splice.ts` writes them, so the audio is carried over byte for byte and every change can be turned round. An MP4 file's `moov` box records where the audio is, so those positions move when it grows ahead of the audio. `src/core/rename.ts` renames a file and everything that refers to it by name. A tag change alters the file's time, so Rockbox's Update Now adds the song again and carries its statistics over by file name and length.
+
+The small files in `scripts/fixtures` are one second of a tone, made with ffmpeg, for the tests and the practice card.
+
+## Covers
+
+Rockbox 4.0 shows only the first picture in a song, and only a JPEG that is not progressive; in M4A files it must also be a JFIF one (`apps/playback.c`, `lib/rbcodec/metadata`). Otherwise it looks for `.jpg`, `.jpeg` or `.bmp` files named after the song or album or `cover`, or `folder.jpg` (`apps/recorder/albumart.c`). `src/core/covers.ts` follows these rules.
+
+## Volume
+
+`src/shared/loudness.ts` is ReplayGain 2: BS.1770 loudness, with -18 LUFS as the target. FLAC and MP3 are decoded a piece at a time in a thread of the main process (`src/core/measure.ts`). AAC is decoded on the screen's side with Web Audio, which cannot decode Apple Lossless. Rockbox takes the first ReplayGain value it finds in a file, so the writers remove every older one.
+
+Nothing is taken out of a file to make room, the seek table included. A file without padding is rewritten once, with 8 KB left spare, so later changes are written in place.
 
 ## Running
 
@@ -55,6 +67,10 @@ gh workflow run build.yml --ref main -f release=minor
 ```
 
 The workflow counts up from the newest release tag, so the version is never set by hand: `package.json` stays at `0.0.0`. Once all three builds pass, it creates the tag and the release. A version that already exists is never changed or replaced; to fix a release, publish a new one.
+
+## What is stored on the card
+
+In `.rockbox/rockbox-ui`: `library.json` (what was read from each song), `covers.json` (songs given a cover of their own), `duplicates.json` (what duplicate checks have compared) and `sounds.bin` (what smart playlists have heard). All can be rebuilt. Settings turned on from the app are lines in `.rockbox/fixed.cfg`.
 
 ## Backup
 

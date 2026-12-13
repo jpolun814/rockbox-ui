@@ -229,11 +229,16 @@ const settingsFile = (root: string, name: string) =>
 
 const line = (setting: string) => new RegExp(`^${setting}:[ \\t]*(\\S+)[ \\t]*\\r?$`, 'gm');
 
-/** Whether a setting is on. Rockbox's fixed settings overrule its ordinary ones. */
-export async function isOn(root: string, setting: string): Promise<boolean> {
+/** A setting's value, if it has been set. Fixed settings overrule ordinary ones. */
+async function value(root: string, setting: string): Promise<string | undefined> {
   const text = `${await settingsFile(root, 'config.cfg')}\n${await settingsFile(root, 'fixed.cfg')}`;
-  return [...text.matchAll(line(setting))].at(-1)?.[1] === 'on';
+  return [...text.matchAll(line(setting))].at(-1)?.[1];
 }
+
+export const isOn = async (root: string, setting: string): Promise<boolean> => (await value(root, setting)) === 'on';
+
+/** True when the player is set not to use volume information, which it does as it comes. */
+export const gainOff = async (root: string): Promise<boolean> => (await value(root, 'replaygain type')) === 'off';
 
 /**
  * Turns a setting on from the player's next start. The ordinary settings file is no use

@@ -1,6 +1,9 @@
 /** The audio files the app lists. Rockbox plays all of these. */
 const AUDIO = /\.(flac|mp3|mp2|m4a|m4b|mp4|aac|ogg|oga|opus|wav|aif|aiff|wv|ape|mpc|wma)$/i;
 
+/** The files whose tags and covers the app can change. */
+export const canTag = (path: string): boolean => /\.(flac|mp3|m4a|m4b|mp4)$/i.test(path);
+
 export const isAudio = (path: string): boolean => AUDIO.test(path);
 
 const TYPES: Record<string, string> = {

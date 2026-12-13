@@ -10,6 +10,7 @@ import { candidates, repairs, replaceAt } from '../shared/repair.js';
 import type { CardApi, CardState, Library, SongEdit, Track, UpdateState } from '../shared/types.js';
 import { askName, choose } from './ask.js';
 import { Backup } from './backup.js';
+import { Covers } from './covers.js';
 import { COLUMNS, stars, title as titleColumn, type Column } from './columns.js';
 import { Designer } from './designer.js';
 import { Duplicates } from './duplicates.js';
@@ -20,6 +21,7 @@ import { showMenu, showMenuUnder, type MenuItem } from './menu.js';
 import { Player, setArtVersion, showArt } from './player.js';
 import { Smart } from './smart.js';
 import { Suggestions } from './suggestions.js';
+import { Volume } from './volume.js';
 import { prefs, remember } from './prefs.js';
 
 declare global {
@@ -38,7 +40,7 @@ interface Row {
   repeated: boolean;
 }
 
-type Section = 'songs' | 'recent' | 'albums' | 'artists' | 'genres' | 'years' | 'duplicates' | 'themes' | 'listening' | 'backup' | 'smart';
+type Section = 'songs' | 'recent' | 'albums' | 'artists' | 'genres' | 'years' | 'duplicates' | 'themes' | 'listening' | 'backup' | 'smart' | 'covers' | 'volume';
 
 type Page =
   | { name: Section }
@@ -48,7 +50,7 @@ type Page =
 
 const SECTIONS: Record<Section, string> = {
   songs: 'Songs', recent: 'Recently added', albums: 'Albums', artists: 'Artists',
-  genres: 'Genres', years: 'Years', duplicates: 'Duplicates', themes: 'Themes',
+  genres: 'Genres', years: 'Years', duplicates: 'Duplicates', covers: 'Covers', volume: 'Volume', themes: 'Themes',
   listening: 'Stats', backup: 'Backup', smart: 'Smart playlist',
 };
 const GRIDS: Partial<Record<Section, GroupKind>> = { albums: 'album', artists: 'artist', genres: 'genre', years: 'year' };
@@ -64,7 +66,7 @@ const player = new Player(() => markPlaying());
 
 let library: Library | null = null;
 let tracks = new Map<string, Track>();
-let page: Page = { name: prefs.page in SECTIONS && prefs.page !== 'duplicates' ? (prefs.page as Section) : 'songs' };
+let page: Page = { name: prefs.page in SECTIONS && prefs.page !== 'duplicates' && prefs.page !== 'covers' ? (prefs.page as Section) : 'songs' };
 /** Pages to go back to, with where each was scrolled. */
 let trail: { page: Page; scroll: number }[] = [];
 let repeatsOnly = false;
@@ -166,6 +168,7 @@ async function undoOnCard(): Promise<void> {
     return tell(`Not undone: ${result.message}`);
   }
   refreshAfterCard();
+  coverCheck.forget();
   tell(result.changed.length ? `${done} Left as they are, having changed since: ${result.changed.join(', ')}.` : done);
   if (page.name === 'group' && !songsOf(page.kind, page.key).length) {
     page = editedFrom?.name === 'group' && songsOf(editedFrom.kind, editedFrom.key).length
@@ -173,6 +176,7 @@ async function undoOnCard(): Promise<void> {
   }
   render();
   if (onDuplicates()) void duplicates.check(() => window.card.findDuplicates());
+  if (onCovers()) void coverCheck.check();
 }
 
 /** Drops what was worked out from the songs as they were. */
@@ -217,6 +221,7 @@ async function saveEdit(edit: SongEdit): Promise<string | null> {
     page = label ? { name: 'group', kind: current.kind, key, label } : { name: `${current.kind}s` as Section };
   }
   render();
+  if (edit.cover !== undefined) void coverCheck.recheck(edit.paths);
   return null;
 }
 
@@ -236,7 +241,9 @@ const onListening = () => page.name === 'listening';
 const onBackup = () => page.name === 'backup';
 /** Pages that are neither a list of songs nor a grid of groups. */
 const onSmart = () => page.name === 'smart';
-const ownPage = () => onDuplicates() || onThemes() || onListening() || onBackup() || onSmart();
+const onCovers = () => page.name === 'covers';
+const onVolume = () => page.name === 'volume';
+const ownPage = () => onDuplicates() || onThemes() || onListening() || onBackup() || onSmart() || onCovers() || onVolume();
 const smart = new Smart({
   library: () => library,
   play: (list, index) => player.play(list, index),
@@ -307,6 +314,57 @@ const duplicates = new Duplicates({
     duplicates.forget();
     render();
     void duplicates.check(() => window.card.findDuplicates());
+  },
+});
+
+/** Offers to take back a change made to many songs. */
+function offerUndo(changed: number, label: string): void {
+  if (changed) {
+    cardUndo = label;
+    cardStep = history.length;
+  }
+  offer = null;
+}
+
+/** Stops offering to undo the last change, as a new one is about to take its place. */
+function dropUndo(): void {
+  cardUndo = null;
+  renderPending();
+}
+
+const coverCheck = new Covers({
+  library: () => library,
+  changed: () => {
+    if (onCovers()) renderHeader();
+  },
+  edit: (list) => openInfo(list),
+  fix: async (paths) => {
+    // Let go of a file that is about to be written.
+    if (player.current && paths.includes(player.current.path)) player.stop();
+    dropUndo();
+    try {
+      const result = await window.card.fixCovers(paths);
+      offerUndo(result.changed, `Covers of ${songs(result.changed)} put back as they were.`);
+      const left = result.failed.length ? ` ${several(result.failed.length, 'song')} could not be fixed: ${result.failed[0]}` : '';
+      tell(`Fixed the cover in ${songs(result.changed)}.${left}`);
+    } catch (error) {
+      tell(`Not fixed: ${(error as Error).message.replace(/^.*?Error: /, '')}`);
+    }
+    refreshAfterCard();
+  },
+});
+
+const volume = new Volume({
+  library: () => library,
+  starting: dropUndo,
+  writing: (paths) => {
+    if (player.current && paths.includes(player.current.path)) player.stop();
+  },
+  write: (run, list) => window.card.writeGain(run, list),
+  finished: (changed, message) => {
+    offerUndo(changed, `Volume measurements of ${songs(changed)} undone.`);
+    refreshAfterCard();
+    tell(message);
   },
 });
 
@@ -644,6 +702,8 @@ function renderRows(): void {
   if (library && onThemes()) void designer.show();
   byId('grid').hidden = !library || !kind;
   byId('dupes').hidden = !library || !onDuplicates();
+  byId('covers').hidden = !library || !onCovers();
+  byId('loudness').hidden = !library || !onVolume();
   scroller.hidden = !table;
   search.hidden = !library || ownPage();
   renderHistoryNote();
@@ -654,6 +714,8 @@ function renderRows(): void {
     byId('grid').replaceChildren();
     if (library && kind) renderGrid(kind, words);
     else if (library && onDuplicates()) duplicates.render();
+    else if (library && onCovers()) coverCheck.render();
+    else if (library && onVolume()) volume.draw();
     renderTools();
     return;
   }
@@ -760,6 +822,8 @@ function renderHeader(): void {
 
   if (!library) return say();
   if (onDuplicates()) return say(duplicates.summary());
+  if (onCovers()) return say(coverCheck.summary());
+  if (onVolume()) return say();
   if (onThemes()) return say('Make your own look for the player');
   if (onBackup() || onSmart()) return say();
   // The listening page fills in its own line once it has read the log.
@@ -904,7 +968,7 @@ function arrive(next: Page, scroll: number): void {
   selected = new Set();
   anchor = cursor = 0;
   search.value = '';
-  if (next.name in SECTIONS && next.name !== 'duplicates') remember({ page: next.name });
+  if (next.name in SECTIONS && next.name !== 'duplicates' && next.name !== 'covers') remember({ page: next.name });
   render();
   scrollingNow().scrollTop = scroll;
 }
@@ -1228,7 +1292,10 @@ if (page.name === 'group' || page.name === 'playlist') page = { name: 'songs' };
       quietHistory = restartNeeded = false;
       draftRoot = state.library.root;
     }
-    if (library?.root !== state.library.root) duplicates.forget();
+    if (library?.root !== state.library.root) {
+      duplicates.forget();
+      coverCheck.forget();
+    }
     library = state.library;
     setArtVersion(library.artVersion ?? 0);
     tracks = new Map(library.tracks.map((t) => [t.path, t]));
@@ -1236,6 +1303,8 @@ if (page.name === 'group' || page.name === 'playlist') page = { name: 'songs' };
     library = null;
     tracks = new Map();
     duplicates.forget();
+    coverCheck.forget();
+    volume.forget();
     player.stop();
   }
   byId('message').hidden = state.kind === 'ready';
@@ -1266,6 +1335,7 @@ for (const button of document.querySelectorAll<HTMLButtonElement>('.nav[data-pag
     if (name === 'backup') backup.forget();
     open({ name });
     if (name === 'duplicates') void duplicates.check(() => window.card.findDuplicates());
+    if (name === 'covers') void coverCheck.check();
   });
 }
 

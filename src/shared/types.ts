@@ -1,6 +1,7 @@
 /** Shapes passed between the file-handling side and the screens. Types only. */
 
 import type { Play } from './listening.js';
+import type { Loudness } from './loudness.js';
 import type { Suggestion } from './suggest.js';
 import type { Design, FontHeights } from './theme.js';
 
@@ -66,6 +67,10 @@ export interface Track {
   duration: number | null;
   /** False when the file's tags could not be read. */
   readable: boolean;
+  /** Set for Apple Lossless, which the computer cannot decode to measure. */
+  unmeasurable?: true;
+  /** True when the file says how loud it is, so the player can even out the volume. */
+  gain: boolean;
 }
 
 export interface PlaylistEntry {
@@ -119,6 +124,26 @@ export interface SongEdit {
   name?: string;
 }
 
+/** Songs of one album whose covers have the same thing wrong with them. */
+export interface CoverProblem {
+  album: string;
+  artist: string;
+  paths: string[];
+  /** "hidden" when the player shows nothing, "large" when bigger than it needs. */
+  kind: 'hidden' | 'large' | 'missing';
+  reason: string;
+  /** False when there is no picture to make a new cover from. */
+  fixable: boolean;
+}
+
+/** How a change to many songs went. */
+export interface BulkResult {
+  /** Songs that were changed, and so can be put back. */
+  changed: number;
+  /** Songs that could not be changed, each with why. */
+  failed: string[];
+}
+
 export type UndoResult =
   /** `changed` names playlists left as they are, having been changed since. */
   | { kind: 'restored'; changed: string[] }
@@ -163,6 +188,8 @@ export interface Library {
   logging: boolean;
   /** True when the player brings its database up to date as it starts. */
   autoUpdate: boolean;
+  /** True when the player is set to ignore the volume information in songs. */
+  gainOff: boolean;
   /** Goes up when a cover changes, so that pictures are loaded again. */
   artVersion?: number;
 }
@@ -239,7 +266,17 @@ export interface CardApi {
   onDuplicateProgress(listener: (done: number, total: number) => void): void;
   /** Asks first. */
   removeDuplicates(choices: DuplicateChoice[]): Promise<SaveResult | { kind: 'cancelled' }>;
-  /** Every tag in each FLAC file, as name and value. */
+  /** Looks at the cover of every song, or only of these. */
+  checkCovers(paths?: string[]): Promise<{ problems: CoverProblem[]; unread: number }>;
+  /** Gives these songs covers the player can show. */
+  fixCovers(paths: string[]): Promise<BulkResult>;
+  cancelCovers(): Promise<void>;
+  onCoverProgress(listener: (done: number, total: number) => void): void;
+  /** How loud a FLAC or MP3 song is; null for other formats. */
+  measureSong(path: string): Promise<Loudness | null>;
+  /** Writes volume information; writes with the same `run` are undone together. */
+  writeGain(run: number, songs: { path: string; tags: Record<string, string[]> }[]): Promise<BulkResult>;
+  /** Every other tag in each file, as name and value. */
   readTags(paths: string[]): Promise<[string, string][][]>;
   /** Changes tags, cover or file name. */
   editSongs(edit: SongEdit): Promise<SaveResult>;

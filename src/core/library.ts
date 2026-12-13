@@ -4,7 +4,7 @@ import { extname, join, posix } from 'node:path';
 import { parseFile } from 'music-metadata';
 import { isAudio } from '../shared/formats.js';
 import type { Library, Playlist, Track } from '../shared/types.js';
-import { AUTOUPDATE, isOn, LOGGING, readHistory, RECORDING } from './history.js';
+import { AUTOUPDATE, gainOff, isOn, LOGGING, readHistory, RECORDING } from './history.js';
 import { pathKey, resolveEntries } from './playlist.js';
 import { playlistFolder } from './rockbox.js';
 import { ejectCommand } from './eject.js';
@@ -58,11 +58,13 @@ export async function readTrack(root: string, path: string): Promise<Track> {
       discNo: common.discNumber ?? null,
       duration: format.duration ?? null,
       readable: true,
+      gain: common.replayGainTrackGain !== undefined,
+      ...(/alac/i.test(format.codec ?? '') ? { unmeasurable: true as const } : {}),
     };
   } catch {
     return {
       ...file, title: fileTitle, artist: '', albumArtist: '', album: folder,
-      trackNo: null, discNo: null, duration: null, readable: false,
+      trackNo: null, discNo: null, duration: null, readable: false, gain: false,
       genres: [], year: null, composer: '', label: '', sampleRate: null, bitDepth: null, bitrate: null,
     };
   }
@@ -142,6 +144,6 @@ export async function assemble(root: string, songs: readonly Track[]): Promise<L
     root, tracks, playlists, playlistFolder: folder,
     canEject: ejectCommand(root) !== null,
     hasDatabase: history !== null, recording: await isOn(root, RECORDING), logging: await isOn(root, LOGGING),
-    autoUpdate: await isOn(root, AUTOUPDATE),
+    autoUpdate: await isOn(root, AUTOUPDATE), gainOff: await gainOff(root),
   };
 }

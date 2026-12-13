@@ -1,5 +1,5 @@
 // Opens the app on a practice card: your own playlists, song names and covers, with
-// silence in place of each song. The real card is only read. Delete the practice folder
+// silence or a short tone in place of each song. The real card is only read. Delete the practice folder
 // to start over.
 import { spawn } from 'node:child_process';
 import { existsSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
@@ -7,11 +7,17 @@ import { copyFile, cp, readdir } from 'node:fs/promises';
 import { createRequire } from 'node:module';
 import { homedir } from 'node:os';
 import { dirname, join, posix } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { parseFile } from 'music-metadata';
 import { findDuplicates } from '../dist/core/duplicates.js';
 import { findCard } from '../dist/core/find-card.js';
 import { readLibrary } from '../dist/core/library.js';
+import { writeSplices } from '../dist/core/splice.js';
+import { planTags, readMeta } from '../dist/core/tags.js';
 import { flac, makeFakeCard } from './fake-card.mjs';
+
+/** Stand-ins for the formats that cannot be made up here. */
+const fixture = (name) => fileURLToPath(new URL(`fixtures/${name}`, import.meta.url));
 
 const target = join(process.env.LOCALAPPDATA ?? homedir(), 'rockbox-ui-practice-card');
 
@@ -36,6 +42,8 @@ async function build() {
     const marks = new Map(library.tracks.map((track, index) => [track.path, index + 1]));
     const { groups, unsure } = await findDuplicates(real, library.tracks.map((t) => t.path));
     for (const group of [...groups, ...unsure.flatMap((u) => u.sounds)]) for (const copy of group) marks.set(copy.path, marks.get(group[0].path));
+    // Folders whose first song has been given its real cover.
+    const covered = new Set();
     for (const track of library.tracks) {
       const tags = { title: track.title, artist: track.artist, album: track.album };
       if (track.albumArtist) tags.albumartist = track.albumArtist;
@@ -45,8 +53,29 @@ async function build() {
       if (track.genres[0]) tags.genre = track.genres[0];
       if (track.composer) tags.composer = track.composer;
       if (track.label) tags.label = track.label;
-      // MP3 names are kept so playlists still match; they just will not play.
-      write(track.path, track.path.toLowerCase().endsWith('.flac') ? flac({ seconds: Math.max(1, track.duration ?? 1), tags, mark: marks.get(track.path) }) : '');
+      const kind = posix.extname(track.path).toLowerCase();
+      if (kind === '.flac') {
+        write(track.path, flac({ seconds: Math.max(1, track.duration ?? 1), tags, mark: marks.get(track.path) }));
+      } else if (kind === '.mp3' || kind === '.m4a') {
+        write(track.path, '');
+        await copyFile(fixture(`tone${kind}`), join(target, track.path));
+        const change = await planTags(target, track.path, { tags: {
+          title: track.title, artist: track.artist, album: track.album, albumArtist: track.albumArtist,
+          trackNo: String(track.trackNo ?? ''), year: String(track.year ?? ''), genre: track.genres.join(', '),
+        } });
+        if (change) await writeSplices(target, track.path, change.splices);
+      } else {
+        // The name is kept so playlists still match; it just will not play.
+        write(track.path, '');
+      }
+      // One song in each folder carries the real song's cover, for the Covers page to look at.
+      const folder = posix.dirname(track.path);
+      if (covered.has(folder) || !['.flac', '.mp3', '.m4a'].includes(kind)) continue;
+      covered.add(folder);
+      const { shown } = await readMeta(real, track.path).catch(() => ({ shown: null }));
+      if (!shown) continue;
+      const change = await planTags(target, track.path, { shown: { item: shown.item } });
+      if (change) await writeSplices(target, track.path, change.splices);
     }
     // One cover per album folder, so the practice card has pictures too.
     const folders = new Set();
